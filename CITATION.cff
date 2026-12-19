@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "NavierStokesSolver: a 2D incompressible Navier-Stokes solver on a staggered grid"
+type: software
+authors:
+  - family-names: Urioste
+    given-names: Pablo
+    affiliation: "Universitat Politècnica de Catalunya (ESEIAAT)"
+repository-code: "https://github.com/pablourioste/NavierStokesSolver"
+abstract: >-
+  2D incompressible Navier-Stokes solver in C++17: finite volumes on a staggered (MAC) grid
+  with a fractional-step (projection) method. Validated on the lid-driven cavity (Ghia et al.),
+  the differentially heated cavity (de Vahl Davis) and the square cylinder (Breuer et al.).
+keywords:
+  - computational fluid dynamics
+  - Navier-Stokes
+  - incompressible flow
+  - finite volume
+  - staggered grid
+license: MIT
+date-released: "2026-12-19"
