@@ -399,6 +399,21 @@ int main() {
                 force_Cl.push_back(Cl);
             }
 
+            // Optional time series of the fields, for animations.
+            if (myConfig.snapshot_every > 0 && step >= myConfig.snapshot_start &&
+                (step - myConfig.snapshot_start) % myConfig.snapshot_every == 0) {
+                std::ostringstream dir;
+                dir << OUTPUT_DIR << (energy_on ? "Ra_" : "Re_")
+                    << static_cast<long long>(energy_on ? Ra : caseVal)
+                    << "/snapshots/" << std::setw(7) << std::setfill('0') << step << "/";
+                std::filesystem::create_directories(dir.str());
+                writeFieldVTK(pMesh, p_sol,  "pressure",   dir.str() + "pressure.vtk");
+                writeFieldVTK(uMesh, u_star, "u_velocity", dir.str() + "u_velocity.vtk");
+                writeFieldVTK(vMesh, v_star, "v_velocity", dir.str() + "v_velocity.vtk");
+                if (energy_on)
+                    writeFieldVTK(pMesh, T, "temperature", dir.str() + "temperature.vtk");
+            }
+
             if (step % 100 == 0) {
                 double du_max = 0.0;
                 bool finite = true;

@@ -807,6 +807,10 @@ void MeshConfig::update_parameter(const std::string& key, const std::string& val
         rho = stod(value);
     } else if (key == "max_steps") {
         max_steps = stoi(value);
+    } else if (key == "snapshot_every") {
+        snapshot_every = stoi(value);
+    } else if (key == "snapshot_start") {
+        snapshot_start = stoi(value);
     } else if (key == "ss_tol") {
         ss_tol = stod(value);
     } else if (key == "solve_energy") {

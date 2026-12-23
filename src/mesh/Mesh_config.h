@@ -115,6 +115,8 @@ public:
     double dt;        // Time step [s]
     double rho;       // Fluid density [kg/m³]
     int    max_steps; // Maximum number of time steps
+    int    snapshot_every = 0; // Write the velocity/pressure fields every N steps (0 = off)
+    int    snapshot_start = 0; // First step that may write a snapshot
     double ss_tol;    // Steady-state tolerance ||du||_inf / dt
 
     // --- Energy equation / Boussinesq (Differentially Heated Cavity) ---

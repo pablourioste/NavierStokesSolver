@@ -34,7 +34,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-`.vscode/settings.json` points VS Code at `.venv/bin/python3`. If your
+In VS Code, select `.venv/bin/python3` as the interpreter. If your
 default `python3` is another environment, call
 `.venv/bin/python3 plotters/<script>.py` explicitly.
 

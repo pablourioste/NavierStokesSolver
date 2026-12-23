@@ -98,6 +98,8 @@ means stronger refinement. Each zone is refined towards one end only.
 | `rho` | real | density (keep 1) | all |
 | `dt` | real | time step — limited by the explicit scheme, see [theory/equations.md §6](theory/equations.md#6-stability-of-the-explicit-scheme) | all |
 | `max_steps` | int | maximum number of time steps per case | all |
+| `snapshot_every` | int | write the fields to `snapshots/<step>/` every N steps; 0 (default) writes only the final fields | all |
+| `snapshot_start` | int | first step that may write a snapshot (default 0) | all |
 | `ss_tol` | real | stop when $\lVert u^{n+1}-u^n\rVert_\infty/\Delta t <$ `ss_tol` (checked every 100 steps); `0.0` disables the check | all |
 | `solve_energy` | 0/1 | energy equation on/off; only takes effect in the `differentially_heated_cavity` scenario | DHC |
 | `Pr` | real | Prandtl number; momentum diffusivity is set to `Pr` | DHC |

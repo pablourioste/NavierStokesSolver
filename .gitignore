@@ -16,3 +16,9 @@ output/**/figures/
 
 # Console logs of tools/run_pending_cases.sh (each case also keeps data/run.log)
 output/logs/
+
+# Local editor settings
+.vscode/
+
+# Time series written by snapshot_every
+output/**/snapshots/
