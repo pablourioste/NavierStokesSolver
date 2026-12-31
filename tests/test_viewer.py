@@ -116,3 +116,67 @@ def test_invalid_solids_are_not_saved(serve):
         status, body = call("/api/save", {"settings": SETTINGS, "solids": bad})
         assert status == 422 and body["problems"], bad
     assert path.read_text() == before
+
+
+def bc(name, side, extent, type="wall", was=None, velocity=(0, 0), profile="uniform", temperature=None):
+    return {"was": was, "name": name, "side": side, "range": list(extent), "type": type,
+            "velocity": list(velocity), "profile": profile, "temperature": temperature}
+
+
+def test_edit_boundaries(serve):
+    path, call = serve("two_obstacles")
+    before = path.read_text()
+    _, shown = call("/api/case")
+    same = [{**b, "was": b["name"]} for b in shown["boundaries"]]
+    assert call("/api/save", {"boundaries": same})[0] == 200
+    assert path.read_text() == before                         # nothing changed, nothing rewritten
+    new = [bc("in", "west", (0, 1), "inlet", "inlet", (1, 0.5), "parabolic"),
+           bc("outlet", "east", (0.5, 1), "outlet", "outlet"),
+           bc("low", "east", (0, 0.5)),
+           bc("wall_north", "north", (0, 5), "symmetry", "wall_north"),
+           bc("belt", "south", (0, 5), "wall", "wall_south", (2, 0))]
+    status, saved = call("/api/save", {"settings": SETTINGS, "boundaries": new})
+    assert status == 200
+    case = load_case(path)
+    assert [(b.name, b.side, b.range, b.type, b.velocity, b.profile) for b in case.boundaries] == [
+        (b["name"], b["side"], tuple(b["range"]), b["type"], tuple(b["velocity"]), b["profile"])
+        for b in (new[0], new[1], new[3], new[4], new[2])]
+    assert mesh.build(case) == saved["mesh"]
+    assert "# Two square cylinders in tandem" in path.read_text()
+
+
+def test_conditions_keep_a_hand_tuned_grid(serve):
+    path, call = serve("square_cylinder")
+    _, shown = call("/api/case")
+    items = [{**b, "was": b["name"]} for b in shown["boundaries"]]
+    items[0]["velocity"] = [1.5, 0]
+    status, saved = call("/api/save", {"settings": None, "solids": None, "boundaries": items})
+    assert status == 200 and load_case(path).mesh.mode == "zones"
+    assert saved["mesh"]["x_faces"] == shown["mesh"]["x_faces"]
+
+
+def test_edit_temperatures(serve):
+    path, call = serve("differentially_heated_cavity")
+    _, shown = call("/api/case")
+    assert shown["physics"]["energy"]
+    items = [{**b, "was": b["name"]} for b in shown["boundaries"]]
+    hot = next(b for b in items if b["temperature"])
+    hot["temperature"] = None
+    box = {"was": None, "name": "heater", "min": [0.4, 0.4], "max": [0.6, 0.6], "temperature": 0.75}
+    assert call("/api/save", {"settings": SETTINGS, "solids": [box], "boundaries": items})[0] == 200
+    case = load_case(path)
+    assert case.solids[0].temperature == 0.75
+    assert next(b for b in case.boundaries if b.name == hot["name"]).temperature is None
+
+
+def test_invalid_boundaries_are_not_saved(serve):
+    path, call = serve("two_obstacles")
+    before = path.read_text()
+    _, shown = call("/api/case")
+    good = [{**b, "was": b["name"]} for b in shown["boundaries"]]
+    for bad in (good[:-1], [*good[:-1], {**good[-1], "range": [0, 9]}], [*good, {**good[0], "was": None}],
+                [*good[:-1], {**good[-1], "side": "up"}], [*good[:-1], {**good[-1], "type": "slip"}],
+                [*good[:-1], {**good[-1], "velocity": [None, 0]}], "x"):
+        status, body = call("/api/save", {"boundaries": bad})
+        assert status == 422 and body["problems"], bad
+    assert path.read_text() == before

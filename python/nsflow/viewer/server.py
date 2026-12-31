@@ -14,13 +14,14 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
 from .. import mesh as meshmod
-from ..case import ROOT, CaseError, load_case, parse_case
+from ..case import ROOT, SIDES, CaseError, load_case, parse_case
+from ..geometry import axis_of
 
 PAGE = Path(__file__).with_name("index.html")
 EDITABLE = ("level", "growth", "cells_gap", "h_wall", "h_max")
 
 
-def apply_edits(doc, settings, solids):
+def apply_edits(doc, settings=None, solids=None, boundaries=None):
     """Apply the viewer's changes to a parsed case file, keeping its comments.
 
     Preview and save share this function, so what is shown is what is written.
@@ -43,42 +44,81 @@ def apply_edits(doc, settings, solids):
                 del table[k]
     if solids is not None:
         _apply_solids(doc, solids)
+    if boundaries is not None:
+        _apply_boundaries(doc, boundaries)
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _pair(v):
+    return isinstance(v, list) and len(v) == 2 and all(map(_number, v))
+
+
+def _sync(doc, kind, items, old, values):
+    """Make the [[kind]] tables match items, touching only what changed.
+
+    'was' is an item's name in the file, if any; old lists the names there.
+    values(item) gives each entry and its default, which needs no line.
+    """
+    names = {i.get("was"): i["name"] for i in items if i.get("was")}
+    for k in reversed(range(len(old))):
+        if old[k] not in names:
+            del doc[kind][k]
+    kept = [n for n in old if n in names]
+    for k, name in enumerate(kept):
+        table = doc[kind][k]
+        for key, (v, default) in values(next(i for i in items if i.get("was") == name)).items():
+            if key in table and table[key] == v:
+                continue
+            if v != default:
+                table[key] = v
+            elif key in table:
+                del table[key]
+    added = [i for i in items if i.get("was") not in kept]
+    if added and not kept:
+        if kind in doc:
+            del doc[kind]
+        doc[kind] = tomlkit.aot()
+    for i in added:
+        t = tomlkit.table()
+        t.update({key: v for key, (v, default) in values(i).items() if v != default})
+        t.add(tomlkit.nl())
+        doc[kind].append(t)
+    if not items and kind in doc:
+        del doc[kind]
+    return names
+
+
+def _apply_boundaries(doc, boundaries):
+    """boundaries: [{was, name, side, type, range, velocity, profile, temperature}]"""
+    if not isinstance(boundaries, list) or not all(
+            isinstance(b, dict) and b.get("side") in SIDES
+            and all(isinstance(b.get(k), str) for k in ("name", "type", "profile"))
+            and b["name"].strip() and _pair(b.get("range")) and _pair(b.get("velocity"))
+            and (b.get("temperature") is None or _number(b["temperature"])) for b in boundaries):
+        raise CaseError("unexpected boundaries")
+    size = doc["domain"]["size"]
+    _sync(doc, "boundary", boundaries,
+          [str(t.get("name", f"{t.get('side')}{k + 1}")) for k, t in enumerate(doc.get("boundary", []))],
+          lambda b: {"name": (b["name"], None), "side": (b["side"], None),
+                     "range": (b["range"], [0, size[axis_of(b["side"])]]), "type": (b["type"], None),
+                     "velocity": (b["velocity"], [0, 0]), "profile": (b["profile"], "uniform"),
+                     "temperature": (b.get("temperature"), None)})
 
 
 def _apply_solids(doc, solids):
-    """solids: [{was, name, min, max}]; 'was' is the name in the file, if any."""
-    def pair(v):
-        return (isinstance(v, list) and len(v) == 2
-                and all(isinstance(a, (int, float)) and not isinstance(a, bool) for a in v))
+    """solids: [{was, name, min, max, temperature}]"""
     if not isinstance(solids, list) or not all(
             isinstance(s, dict) and isinstance(s.get("name"), str)
-            and pair(s.get("min")) and pair(s.get("max")) for s in solids):
+            and _pair(s.get("min")) and _pair(s.get("max"))
+            and (s.get("temperature") is None or _number(s["temperature"])) for s in solids):
         raise CaseError("unexpected solids")
-
-    names = {s.get("was"): s["name"] for s in solids if s.get("was")}
     old = [str(t.get("name", f"solid{k + 1}")) for k, t in enumerate(doc.get("solid", []))]
-    for k in reversed(range(len(old))):
-        if old[k] not in names:
-            del doc["solid"][k]
-    kept = [n for n in old if n in names]
-    for k, name in enumerate(kept):
-        new = next(s for s in solids if s.get("was") == name)
-        table = doc["solid"][k]
-        for key in ("name", "min", "max"):
-            if key not in table or table[key] != new[key]:
-                table[key] = new[key]
-    added = [s for s in solids if s.get("was") not in kept]
-    if added and not kept:
-        if "solid" in doc:
-            del doc["solid"]
-        doc["solid"] = tomlkit.aot()
-    for s in added:
-        t = tomlkit.table()
-        t.update({"name": s["name"], "shape": "rect", "min": s["min"], "max": s["max"]})
-        t.add(tomlkit.nl())
-        doc["solid"].append(t)
-    if not solids and "solid" in doc:
-        del doc["solid"]
+    names = _sync(doc, "solid", solids, old,
+                  lambda s: {"name": (s["name"], None), "shape": ("rect", "rect"), "min": (s["min"], None),
+                             "max": (s["max"], None), "temperature": (s.get("temperature"), None)})
 
     # Monitors follow renamed solids and go away with deleted ones.
     monitors = doc.get("output", {}).get("monitors")
@@ -102,10 +142,13 @@ def _payload(case):
     s = case.mesh
     return {
         "name": case.name, "file": str(case.path), "size": case.size,
-        "solids": [{"name": o.name, "min": o.min, "max": o.max} for o in case.solids],
+        "solids": [{"name": o.name, "min": o.min, "max": o.max, "temperature": o.temperature}
+                   for o in case.solids],
         "boundaries": [{"name": b.name, "side": b.side, "type": b.type,
-                        "moving": b.type == "wall" and b.velocity != (0.0, 0.0),
+                        "range": b.range, "velocity": b.velocity, "profile": b.profile,
                         "temperature": b.temperature} for b in case.boundaries],
+        "physics": {"energy": case.physics.energy, "velocity": case.physics.velocity,
+                    "Re": case.physics.Re},
         "settings": {"mode": s.mode, **{k: getattr(s, k) for k in EDITABLE}},
         "mesh": m, "report": meshmod.report(case, m)}
 
@@ -167,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"problems": ["forbidden"]})
         try:
             body = json.loads(raw)
-            edits = body.get("settings"), body.get("solids")
+            edits = [body.get(k) for k in ("settings", "solids", "boundaries")]
         except (ValueError, AttributeError):
             return self._send(400, {"problems": ["bad request"]})
         if self.path == "/api/mesh":
@@ -188,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
     def _save(self, edits):
         case, text = self._edited(edits)
         out = _payload(case)                      # a case that cannot be meshed is never written
-        if edits != (None, None):
+        if any(e is not None for e in edits):
             meshmod.write_text(case.path, text)
         folder = meshmod.run_dir(case)
         meshmod.save(case, out["mesh"], out["report"], folder)

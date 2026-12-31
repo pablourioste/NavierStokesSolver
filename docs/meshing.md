@@ -47,6 +47,23 @@ it, pull its handles or type its exact position and size. Positions snap to the
 move the selected solid one step, Delete removes it and Ctrl+Z undoes. **Save**
 writes the solids to `case.toml`; nothing changes on disk before that.
 
+## Editing the boundaries
+
+Click a side of the domain, or its name in the panel, to select its boundary.
+The panel then edits its type, speeds, profile, temperature and extent. Inlet
+speed is given into the domain, so its sign never depends on the side.
+
+- **Split in two**, or a double click on the side, divides a boundary. Drag the
+  round handle, or type `From` and `To`, to place the division; the neighbour
+  follows.
+- **Remove part**, or Delete, gives its stretch to the neighbour.
+- A boundary that ends at a solid follows it when the solid moves. If a stretch
+  is left without a condition, the panel offers to add a wall there.
+- Temperatures appear only when the case solves the energy equation.
+
+A hand-tuned grid (`mode = "zones"`) is kept while only the conditions change;
+moving a division or a solid switches it to an automatic mesh.
+
 ## Geometry
 
 The fluid is the rectangle `[domain] size` minus every `[[solid]]`. Solids are

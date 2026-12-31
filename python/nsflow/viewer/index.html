@@ -28,7 +28,7 @@ label.f{display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center;
 input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px 7px;width:100%}
 header select,header button{width:auto}
 button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--panel)}.tools{display:flex;gap:4px}
-#list button{text-align:left;margin-top:4px}#solidform[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.two label.f{grid-template-columns:44px 1fr}
+#list button,#blist button{text-align:left;margin-top:4px}#blist button{display:flex;align-items:center;gap:8px}#blist i{width:14px;height:4px;flex:none}#savebar{position:sticky;bottom:-14px;background:var(--panel);border-top:1px solid var(--line);margin-top:12px;padding-bottom:12px}#blist [aria-pressed=true] i{outline:1px solid var(--panel)}#blist span{margin-left:auto;font-size:12px}[hidden]{display:none!important}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.two label.f{grid-template-columns:44px 1fr}
 button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -44,6 +44,7 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 <header>
  <h1 id="title">Mesh viewer</h1>
  <span class="tools" role="group" aria-label="Tool"><button id="tselect" aria-pressed="true">Select</button><button id="tdraw" aria-pressed="false">Draw rectangle</button></span>
+ <button id="undo">Undo</button>
  <label>Snap <input id="snap" type="number" min="0" step="any" style="width:84px"></label>
  <label>Color <select id="color">
   <option value="none">none</option><option value="growth">size jump</option>
@@ -64,11 +65,28 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
    <label class="f">Width <input name="w" type="number" min="0" step="any" required></label>
    <label class="f">Height <input name="h" type="number" min="0" step="any" required></label>
   </div>
+  <label class="f thermal">Temperature <input name="t" type="number" step="any" placeholder="adiabatic"></label>
   <p class="soft" style="margin:4px 0">x and y are the lower-left corner.</p>
  </form>
- <div class="row"><button id="add">Add</button><button id="del">Delete</button><button id="undo">Undo</button></div>
+ <div class="row"><button id="add">Add</button><button id="del">Delete</button></div>
+ <h2>Boundaries</h2>
+ <div id="blist"></div>
+ <form id="bform" hidden>
+  <label class="f">Name <input name="name" required></label>
+  <label class="f">Type <select name="type"><option>wall</option><option>inlet</option><option>outlet</option><option>symmetry</option></select></label>
+  <div class="two">
+   <label class="f">From <input name="from" type="number" step="any" required></label>
+   <label class="f">To <input name="to" type="number" step="any" required></label>
+  </div>
+  <label class="f"><span id="inlabel">Speed into the domain</span> <input name="inflow" type="number" min="0" step="any" required></label>
+  <label class="f"><span id="alonglabel">Speed along x</span> <input name="along" type="number" step="any" required></label>
+  <label class="f">Profile <select name="profile"><option>uniform</option><option>parabolic</option></select></label>
+  <label class="f thermal">Temperature <input name="temperature" type="number" step="any"></label>
+  <p id="bnote" class="soft" style="margin:4px 0"></p>
+ </form>
+ <div class="row"><button id="split">Split in two</button><button id="bdel">Remove part</button></div>
  <h2>Mesh settings</h2>
- <p id="zones" class="soft" hidden>This case uses hand-tuned zones. Changing a setting or a solid switches to an automatic mesh; saving replaces the zones in the file.</p>
+ <p id="zones" class="soft" hidden>This case uses hand-tuned zones. Changing a setting, a solid or the extent of a boundary switches to an automatic mesh; saving replaces the zones in the file.</p>
  <form id="form">
   <label class="f">Level <select name="level"><option>coarse</option><option>medium</option><option>fine</option></select></label>
   <label class="f">Growth between cells <input name="growth" type="number" min="1.01" max="1.2" step="0.01" required></label>
@@ -76,16 +94,16 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
   <label class="f">Wall cell size <input name="h_wall" type="number" min="0" step="any" placeholder="auto"></label>
   <label class="f">Largest cell size <input name="h_max" type="number" min="0" step="any" placeholder="auto"></label>
  </form>
- <div class="row"><button id="save" class="primary">Save</button><button id="revert">Reload file</button></div>
- <div id="msg" class="soft" role="status"></div>
+ <div id="savebar"><div class="row"><button id="save" class="primary">Save</button><button id="revert">Reload file</button></div>
+ <div id="msg" class="soft" role="status"></div></div>
  <h2>Quality</h2><p id="summary" class="soft"></p><ul id="items"></ul>
 </aside>
 <script>
 "use strict";
 const $=id=>document.getElementById(id), cv=$("c"), ctx=cv.getContext("2d"), form=$("form");
 let D=null, G=null, view=null, dirty=false, stamp=null, seq=0, timer=null, moved=false;
-let S=[], sel=-1, tool="select", fresh=true, undo=[], drag=null;
-const solidForm=$("solidform"), tidy=v=>Number(v.toPrecision(12));
+let S=[], B=[], sel=-1, selB=-1, auto=false, tool="select", fresh=true, undo=[], drag=null;
+const solidForm=$("solidform"), bForm=$("bform"), tidy=v=>Number(v.toPrecision(12));
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue("--"+n).trim();
 const num=v=>Number(v).toPrecision(3).replace(/\.?0+(?=$|e)/,"");
 
@@ -98,7 +116,9 @@ async function call(url,body){
 function say(t,bad){$("msg").textContent=t;$("msg").className=bad?"error":"soft"}
 
 function accept(d,keepForm){
-  if(!keepForm){S=d.solids.map(s=>({was:s.name,name:s.name,min:[...s.min],max:[...s.max]}));undo=[];if(sel>=S.length)sel=-1}
+  if(!keepForm){S=d.solids.map(s=>({was:s.name,name:s.name,min:[...s.min],max:[...s.max],temperature:s.temperature}));
+    B=d.boundaries.map(b=>({...b,was:b.name,range:[...b.range],velocity:[...b.velocity]}));
+    undo=[];auto=false;if(sel>=S.length)sel=-1;if(selB>=B.length)selB=-1}
   fresh=true;
   const first=!D||D.size[0]!==d.size[0]||D.size[1]!==d.size[1];
   D=d; const m=d.mesh, nx=m.nx, ny=m.ny;
@@ -175,21 +195,41 @@ function draw(){
   if(sel>=0&&S[sel]){ctx.fillStyle=css("accent");for(const [x,y] of handles(S[sel]))ctx.fillRect(X(x)-4,Y(y)-4,8,8)}
   if(drag&&drag.kind==="draw"){const a=drag.min,b=drag.max;ctx.strokeStyle=css("accent");ctx.lineWidth=2;ctx.strokeRect(X(a[0]),Y(b[1]),(b[0]-a[0])*view.s,(b[1]-a[1])*view.s)}
   const used=new Map();ctx.lineWidth=4;
-  for(const p of D.mesh.patches){
-    const b=D.boundaries.find(q=>q.name===p.name),t=b.moving?"moving":p.type;used.set(t,t==="moving"?"moving wall":t);
-    ctx.strokeStyle=ctx.fillStyle=css(t);ctx.beginPath();let cx,cy;
-    if(p.side==="west"||p.side==="east"){const x=X(p.side==="west"?0:Lx)+(p.side==="west"?-2:2);ctx.moveTo(x,Y(p.lo));ctx.lineTo(x,Y(p.hi));cx=x+(p.side==="west"?-10:10);cy=Y((p.lo+p.hi)/2)}
-    else{const y=Y(p.side==="south"?0:Ly)+(p.side==="south"?2:-2);ctx.moveTo(X(p.lo),y);ctx.lineTo(X(p.hi),y);cy=y+(p.side==="south"?12:-12);cx=X((p.lo+p.hi)/2)}
-    ctx.stroke();ctx.save();ctx.translate(cx,cy);if(p.side==="west"||p.side==="east")ctx.rotate(-Math.PI/2);
-    ctx.fillText(b.name+(b.temperature!==null?` (T = ${b.temperature})`:""),0,0);ctx.restore();
+  for(const [k,b] of B.entries()){
+    const t=kindOf(b),a=along(b.side),n=1-a,dir=inward(b.side),wall=dir>0?0:D.size[n];used.set(t,t==="moving"?"moving wall":t);
+    // Pixel position from the coordinate along the side and the pixels outwards.
+    const pt=(c,out)=>a?[X(wall)-dir*out,Y(c)]:[X(c),Y(wall)+dir*out];
+    const line=(p,q)=>{ctx.beginPath();ctx.moveTo(...p);ctx.lineTo(...q);ctx.stroke()};
+    const arrow=(p,q)=>{const d=Math.atan2(q[1]-p[1],q[0]-p[0]);line(p,q);ctx.beginPath();ctx.moveTo(...q);
+      for(const s of [2.6,-2.6])ctx.lineTo(q[0]+6*Math.cos(d+s),q[1]+6*Math.sin(d+s));ctx.fill()};
+    const open=spans(b.side,...b.range);
+    if(k===selB){ctx.strokeStyle=css("accent");ctx.lineWidth=10;ctx.globalAlpha=.35;for(const [lo,hi] of open)line(pt(lo,2),pt(hi,2));ctx.globalAlpha=1}
+    ctx.strokeStyle=ctx.fillStyle=css(t);
+    for(const [lo,hi] of open){
+      const mid=(lo+hi)/2,px=(hi-lo)*view.s;
+      ctx.lineWidth=4;line(pt(lo,2),pt(hi,2));ctx.lineWidth=1.5;
+      const m=Math.min(Math.max(Math.floor(px/22),1),9);
+      if(t==="inlet"||t==="outlet")for(let i=0;i<m;i++){
+        const f=(i+.5)/m,len=t==="inlet"&&b.profile==="parabolic"?8+20*4*f*(1-f):t==="inlet"?24:14,c=lo+f*(hi-lo);
+        const slant=t==="inlet"&&b.velocity[n]?Math.max(-1,Math.min(1,b.velocity[a]/Math.abs(b.velocity[n])))*len/view.s:0;
+        if(t==="inlet")arrow(pt(c,-3),pt(c+slant,-3-len));else arrow(pt(c,-3-len),pt(c,-4));
+      }
+      if(t==="moving"){const s=Math.sign(b.velocity[a])*14/view.s;arrow(pt(mid-s,-9),pt(mid+s,-9))}
+      ctx.save();ctx.translate(...pt(mid,14));if(a)ctx.rotate(-Math.PI/2);
+      const text=b.name+(b.temperature!==null?` (T = ${b.temperature})`:"");
+      if(k===selB||px>ctx.measureText(text).width+4)ctx.fillText(text,0,0);ctx.restore();
+    }
   }
+  if(selB>=0){ctx.fillStyle=css("accent");ctx.strokeStyle=css("panel");ctx.lineWidth=1.5;
+    for(const [,c] of joints(selB)){ctx.beginPath();ctx.arc(X(c[0]),Y(c[1]),6,0,7);ctx.fill();ctx.stroke()}}
   const L=$("legend");L.replaceChildren(...[...used].map(([t,n])=>{const s=document.createElement("span");s.className="key";
     const i=document.createElement("i");i.style.background=css(t);s.append(i,n);return s}));
   if(range){const s=document.createElement("span");s.className="key";const i=document.createElement("span");i.className="ramp";
     i.style.background=`linear-gradient(90deg,${[0,1/3,2/3,1].map(ramp).join()})`;s.append(num(range[0]),i,num(range[1])+(kind==="growth"?" or more":""));L.append(s)}
 }
 function settings(){const o={};for(const e of form.elements)o[e.name]=e.name==="level"?e.value:e.value===""?null:Number(e.value);return o}
-const edits=()=>({settings:settings(),solids:S});
+// A hand-tuned grid is kept as long as only the conditions change.
+const edits=()=>({settings:auto||D.settings.mode!=="zones"?settings():null,solids:S,boundaries:B});
 function touch(){dirty=true;seq++;$("save").disabled=true;clearTimeout(timer);timer=setTimeout(remesh,350)}
 async function remesh(){
   if(!form.checkValidity()){say("Some setting is out of range.",true);return}
@@ -197,7 +237,7 @@ async function remesh(){
   try{const d=await call("/api/mesh",edits());if(me===seq){accept(d,true);say("Not saved yet.");$("save").disabled=false}}
   catch(e){if(me===seq)say(e.message,true)}
 }
-form.addEventListener("input",touch);
+form.addEventListener("input",()=>{auto=true;touch()});
 form.addEventListener("submit",e=>e.preventDefault());
 async function reload(note){
   clearTimeout(timer);const me=++seq;
@@ -225,15 +265,21 @@ $("fit").onclick=()=>{fit();draw()};$("color").onchange=draw;$("grid").onchange=
 
 // ---- editing solids -------------------------------------------------------
 const copy=a=>a.map(s=>({...s,min:[...s.min],max:[...s.max]}));
-function keep(){undo.push({S:copy(S),sel});if(undo.length>100)undo.shift()}
+const copyB=a=>a.map(b=>({...b,range:[...b.range],velocity:[...b.velocity]}));
+const state=()=>({S:copy(S),B:copyB(B),sel,selB,auto});
+function restore(u){({S,B,sel,selB,auto}=u)}
+function choose(solid,boundary){sel=solid;selB=boundary;panel();draw()}
+function keep(){undo.push(state());if(undo.length>100)undo.shift()}
 function edited(){fresh=false;panel();draw();touch()}
 function panel(){
   $("list").replaceChildren(...S.map((s,k)=>{const b=document.createElement("button");b.type="button";
-    b.textContent=s.name;b.setAttribute("aria-pressed",k===sel);b.onclick=()=>{sel=k===sel?-1:k;panel();draw()};return b}));
+    b.textContent=s.name;b.setAttribute("aria-pressed",k===sel);b.onclick=()=>choose(k===sel?-1:k,-1);return b}));
   if(!S.length)$("list").textContent="No solids yet.";
   const s=S[sel];solidForm.hidden=!s;$("del").disabled=!s;$("undo").disabled=!undo.length;
+  for(const e of document.querySelectorAll(".thermal"))e.hidden=!D.physics.energy;
+  boundaryPanel();
   if(!s)return;
-  const v={name:s.name,x:s.min[0],y:s.min[1],w:tidy(s.max[0]-s.min[0]),h:tidy(s.max[1]-s.min[1])};
+  const v={name:s.name,x:s.min[0],y:s.min[1],w:tidy(s.max[0]-s.min[0]),h:tidy(s.max[1]-s.min[1]),t:s.temperature??""};
   // Leave the field being typed in alone.
   for(const e of solidForm.elements)if(e!==document.activeElement)e.value=v[e.name];
 }
@@ -249,18 +295,116 @@ solidForm.addEventListener("input",()=>{
   if(!s)return;
   if(!solidForm.checkValidity()){seq++;clearTimeout(timer);dirty=true;$("save").disabled=true;say("Complete the name, position and size.",true);return}
   if(!typing){keep();typing=true}
-  const v=Object.fromEntries([...solidForm.elements].map(e=>[e.name,e.name==="name"?e.value:Number(e.value)]));
-  s.name=v.name;s.min=[v.x,v.y];s.max=[tidy(v.x+v.w),tidy(v.y+v.h)];edited();
+  const v=Object.fromEntries([...solidForm.elements].map(e=>[e.name,e.name==="name"?e.value:e.value===""?null:Number(e.value)]));
+  const before=copy([s])[0];s.name=v.name;s.temperature=v.t;s.min=[v.x,v.y];s.max=[tidy(v.x+v.w),tidy(v.y+v.h)];solidMoved(before,s);edited();
 });
 function freeName(){let k=1;while(S.some(s=>s.name==="solid"+k))k++;return "solid"+k}
-function addSolid(min,max){keep();S.push({was:null,name:freeName(),min,max});sel=S.length-1;edited()}
-function removeSolid(){if(sel<0)return;keep();S.splice(sel,1);sel=-1;edited()}
-function undoLast(){const u=undo.pop();if(!u)return;S=u.S;sel=u.sel;edited()}
+function addSolid(min,max){keep();S.push({was:null,name:freeName(),min,max,temperature:null});sel=S.length-1;selB=-1;auto=true;edited()}
+function removeSolid(){if(sel<0)return;keep();S.splice(sel,1);sel=-1;auto=true;edited()}
+function undoLast(){const u=undo.pop();if(!u)return;restore(u);edited()}
 function setTool(t){tool=t;$("tselect").setAttribute("aria-pressed",t==="select");$("tdraw").setAttribute("aria-pressed",t==="draw");cv.style.cursor=t==="draw"?"crosshair":"grab"}
 $("tselect").onclick=()=>setTool("select");$("tdraw").onclick=()=>{setTool("draw");say("Drag on the domain to draw a rectangle.")};
 $("add").onclick=()=>{if(!D)return;const [Lx,Ly]=D.size,h=Math.min(Lx,Ly)/8;
   addSolid([tidy(Lx/2-h/2),tidy(Ly/2-h/2)],[tidy(Lx/2+h/2),tidy(Ly/2+h/2)]);solidForm.elements.x.focus()};
 $("del").onclick=removeSolid;$("undo").onclick=undoLast;
+
+// ---- editing boundaries ---------------------------------------------------
+const SIDES=["west","east","south","north"], along=side=>side==="west"||side==="east"?1:0;
+const inward=side=>side==="west"||side==="south"?1:-1;
+const kindOf=b=>b.type==="wall"&&b.velocity.some(v=>v)?"moving":b.type;
+const touches=(s,side)=>{const n=1-along(side);return side==="west"||side==="south"?s.min[n]<=0:s.max[n]>=D.size[n]};
+function minus(list,lo,hi){return list.flatMap(([a,b])=>[[a,Math.min(b,lo)],[Math.max(a,hi),b]].filter(([p,q])=>q>p))}
+// Parts of a stretch of a side that touch fluid, and those without a condition.
+function spans(side,lo,hi){const a=along(side);return S.filter(s=>touches(s,side)).reduce((l,s)=>minus(l,s.min[a],s.max[a]),[[lo,hi]])}
+function gaps(side){return B.filter(b=>b.side===side).reduce((l,b)=>minus(l,...b.range),spans(side,0,D.size[along(side)]))}
+const joined=(b,which)=>B.find(o=>o!==b&&o.side===b.side&&o.range[1-which]===b.range[which]);
+// Ends that can be dragged, with their position on the plane.
+function joints(k){
+  const b=B[k];if(!b)return [];
+  const a=along(b.side),n=1-a,L=D.size[a],w=inward(b.side)>0?0:D.size[n];
+  return [0,1].filter(e=>b.range[e]>0&&b.range[e]<L).map(e=>{const c=[0,0];c[a]=b.range[e];c[n]=w;return [e,c]});
+}
+// Move one end; a neighbour that shares it follows.
+function setEnd(b,which,v){
+  const L=D.size[along(b.side)],o=joined(b,which),eps=1e-3*L,d=which?1:-1;
+  const next=B.filter(q=>q!==b&&q!==o&&q.side===b.side&&d*(q.range[1-which]-b.range[which])>=0).map(q=>q.range[1-which]);
+  let far=o?o.range[which]-d*eps:which?Math.min(L,...next):Math.max(0,...next), near=b.range[1-which]+d*eps;
+  v=tidy(which?Math.min(Math.max(v,near),far):Math.max(Math.min(v,near),far));
+  if(v===b.range[which])return;
+  b.range[which]=v;if(o)o.range[1-which]=v;auto=true;
+}
+// Boundary ends that rest on a solid follow it.
+function solidMoved(was,s){
+  if([0,1].every(a=>was.min[a]===s.min[a]&&was.max[a]===s.max[a]))return;
+  auto=true;
+  for(const b of B){const a=along(b.side);
+    if(!touches(was,b.side)||!touches(s,b.side))continue;
+    if(b.range[0]===was.max[a]&&!joined(b,0))b.range[0]=s.max[a];
+    if(b.range[1]===was.min[a]&&!joined(b,1))b.range[1]=s.min[a]}
+}
+function freeSide(side){let k=1;while(B.some(b=>b.name===side+k))k++;return side+k}
+function addBoundary(side,range){keep();B.push({was:null,name:freeSide(side),side,type:"wall",range,velocity:[0,0],profile:"uniform",temperature:null});
+  sel=-1;selB=B.length-1;auto=true;edited()}
+function splitBoundary(k,where){
+  const b=B[k];if(!b)return;
+  const L=D.size[along(b.side)],[lo,hi]=b.range,v=tidy(where);
+  if(v-lo<1e-3*L||hi-v<1e-3*L)return;
+  keep();B.push({...b,was:null,name:freeSide(b.side),range:[v,hi],velocity:[...b.velocity]});b.range=[lo,v];selB=B.length-1;auto=true;edited();
+}
+function removeBoundary(){
+  const b=B[selB];if(!b)return;
+  const o=joined(b,0)||joined(b,1);if(!o&&gaps(b.side).length===0&&spans(b.side,...b.range).length)return;
+  keep();if(o)o.range=[Math.min(o.range[0],b.range[0]),Math.max(o.range[1],b.range[1])];
+  B.splice(selB,1);selB=o?B.indexOf(o):-1;auto=true;edited();
+}
+function setType(b,type){
+  const n=1-along(b.side);b.type=type;
+  if(type!=="inlet"){b.profile="uniform";b.velocity[n]=0}
+  if(type==="outlet"||type==="symmetry"){b.velocity=[0,0];b.temperature=null}
+  if(type==="inlet"){if(!b.velocity[n])b.velocity[n]=inward(b.side)*D.physics.velocity;if(D.physics.energy)b.temperature??=0}
+}
+function boundaryPanel(){
+  $("blist").replaceChildren(...SIDES.flatMap(side=>[
+    ...B.map((b,k)=>[b,k]).filter(([b])=>b.side===side).sort((p,q)=>p[0].range[0]-q[0].range[0]).map(([b,k])=>{
+      const e=document.createElement("button"),i=document.createElement("i"),t=document.createElement("span");e.type="button";
+      i.style.background=css(kindOf(b));t.textContent=side+", "+(kindOf(b)==="moving"?"moving wall":b.type);
+      e.append(i,b.name,t);e.setAttribute("aria-pressed",k===selB);e.onclick=()=>choose(-1,k===selB?-1:k);return e}),
+    ...gaps(side).map(([lo,hi])=>{const e=document.createElement("button");e.type="button";
+      e.textContent=`Add wall: ${side}, ${num(lo)} to ${num(hi)}`;e.onclick=()=>addBoundary(side,[lo,hi]);return e})]));
+  const b=B[selB];bForm.hidden=!b;$("split").disabled=!b;
+  $("bdel").disabled=!b||!(joined(b,0)||joined(b,1)||!spans(b.side,...b.range).length);
+  if(!b)return;
+  const a=along(b.side),n=1-a,f=bForm.elements,inlet=b.type==="inlet",wall=b.type==="wall";
+  const show=(e,on)=>{e.closest("label").hidden=!on;e.disabled=!on};
+  show(f.inflow,inlet);show(f.profile,inlet);show(f.along,inlet||wall);show(f.temperature,D.physics.energy&&(inlet||wall));
+  $("inlabel").textContent=b.profile==="parabolic"?"Peak speed into the domain":"Speed into the domain";
+  $("alonglabel").textContent=(wall?"Wall speed":"Speed")+" along "+"xy"[a];
+  f.temperature.placeholder=wall?"adiabatic":"";f.temperature.required=inlet;
+  $("bnote").textContent=inlet&&D.physics.Re?`Re uses the reference velocity of [physics], ${num(D.physics.velocity)}; it does not follow this speed.`
+    :b.type==="outlet"?"Pressure is 0 here and the flow leaves freely.":b.type==="symmetry"?"No flow through and no friction.":"";
+  const v={name:b.name,type:b.type,from:b.range[0],to:b.range[1],inflow:tidy(inward(b.side)*b.velocity[n]),along:b.velocity[a],profile:b.profile,temperature:b.temperature??""};
+  for(const e of f)if(e!==document.activeElement)e.value=v[e.name];
+}
+bForm.addEventListener("focusin",()=>typing=false);
+bForm.addEventListener("focusout",()=>{const bad=!bForm.checkValidity();setTimeout(()=>{panel();if(bad&&B[selB])touch()})});
+bForm.addEventListener("submit",e=>e.preventDefault());
+bForm.addEventListener("input",e=>{
+  const b=B[selB],t=e.target;if(!b)return;
+  if(!t.checkValidity()){seq++;clearTimeout(timer);dirty=true;$("save").disabled=true;say("Complete the boundary values.",true);return}
+  if(!typing){keep();typing=true}
+  const a=along(b.side),v=t.value;
+  if(t.name==="name"||t.name==="profile")b[t.name]=v;
+  else if(t.name==="type")setType(b,v);
+  else if(t.name==="from")setEnd(b,0,Number(v));
+  else if(t.name==="to")setEnd(b,1,Number(v));
+  else if(t.name==="inflow")b.velocity[1-a]=inward(b.side)*Number(v)||0;
+  else if(t.name==="along")b.velocity[a]=Number(v);
+  else b.temperature=v===""?null:Number(v);
+  edited();
+});
+$("split").onclick=()=>{const b=B[selB];if(b){const a=along(b.side),m=(b.range[0]+b.range[1])/2,s=snap(m,a);splitBoundary(selB,s>b.range[0]&&s<b.range[1]?s:m)}};
+$("bdel").onclick=removeBoundary;
+cv.addEventListener("dblclick",e=>{if(!D||tool!=="select")return;const p=at(e),k=pick(p);if(k.kind==="side"){const a=along(B[k.k].side);splitBoundary(k.k,snap(p[a],a))}});
 
 const step=()=>Math.max(Number($("snap").value)||0,0);
 // Nearby edges win over the snap step, so shapes line up exactly.
@@ -278,6 +422,10 @@ const PULL=[[0,0],[null,0],[1,0],[1,null],[1,1],[null,1],[0,1],[0,null]];  // wh
 const at=e=>[(e.offsetX-view.x)/view.s,(view.y-e.offsetY)/view.s];
 function pick(p){
   if(sel>=0&&S[sel]){const k=handles(S[sel]).findIndex(h=>Math.max(Math.abs(h[0]-p[0]),Math.abs(h[1]-p[1]))*view.s<=7);if(k>=0)return {kind:"size",ends:PULL[k]}}
+  const j=joints(selB).find(([,c])=>Math.hypot((c[0]-p[0]),(c[1]-p[1]))*view.s<=9);if(j)return {kind:"end",which:j[0]};
+  const b=B.findIndex(b=>{const a=along(b.side),n=1-a,out=(b.side==="west"||b.side==="south"?-p[n]:p[n]-D.size[n])*view.s;
+    return out>=-6&&out<=20&&spans(b.side,...b.range).some(([lo,hi])=>p[a]>=lo&&p[a]<=hi)});
+  if(b>=0)return {kind:"side",k:b};
   for(let k=S.length-1;k>=0;k--)if([0,1].every(a=>p[a]>=S[k].min[a]&&p[a]<=S[k].max[a]))return {kind:"move",k};
   return {kind:"pan"};
 }
@@ -288,8 +436,10 @@ cv.addEventListener("pointerdown",e=>{
   else if(tool==="draw"){const a=[snap(p[0],0),snap(p[1],1)];drag={kind:"draw",from:a,min:[...a],max:[...a]}}
   else{
     drag=pick(p);
-    if(drag.kind==="move")sel=drag.k;
-    if(drag.kind!=="pan"){drag.start=p;drag.was=copy([S[sel]])[0];drag.before={S:copy(S),sel};panel();draw()}
+    if(drag.kind==="move"){sel=drag.k;selB=-1}
+    if(drag.kind==="side")choose(-1,drag.k);
+    else if(drag.kind==="end")drag.before=state();
+    else if(drag.kind!=="pan"){drag.start=p;drag.was=copy([S[sel]])[0];drag.before=state();panel();draw()}
   }
   drag.px=[e.clientX,e.clientY];drag.moved=false;
 });
@@ -306,6 +456,10 @@ cv.addEventListener("pointermove",e=>{
       const q=[snap(p[0],0),snap(p[1],1)];
       for(const a of [0,1]){drag.min[a]=Math.min(drag.from[a],q[a]);drag.max[a]=Math.max(drag.from[a],q[a])}
       readout(drag);
+    }else if(drag.kind==="side"){return}
+    else if(drag.kind==="end"){
+      const b=B[selB],a=along(b.side);fresh=false;setEnd(b,drag.which,snap(p[a],a));
+      $("probe").textContent=`${b.name}: ${num(b.range[0])} to ${num(b.range[1])}`;panel();
     }else{
       const s=S[sel],w=drag.was;fresh=false;
       for(const a of [0,1]){
@@ -320,12 +474,12 @@ cv.addEventListener("pointermove",e=>{
           if(v!==other){s.min[a]=Math.min(v,other);s.max[a]=Math.max(v,other)}
         }
       }
-      readout(s);panel();
+      B=copyB(drag.before.B);solidMoved(w,s);readout(s);panel();
     }
     draw();return;
   }
   const P=$("probe"),[x,y]=p;
-  if(tool==="select"){const k=pick(p);cv.style.cursor=k.kind==="pan"?"grab":k.kind==="move"?"move":k.ends[0]===null?"ns-resize":k.ends[1]===null?"ew-resize":k.ends[0]===k.ends[1]?"nesw-resize":"nwse-resize"}
+  if(tool==="select"){const k=pick(p);cv.style.cursor=k.kind==="pan"?"grab":k.kind==="side"?"pointer":k.kind==="end"?(along(B[selB].side)?"ns-resize":"ew-resize"):k.kind==="move"?"move":k.ends[0]===null?"ns-resize":k.ends[1]===null?"ew-resize":k.ends[0]===k.ends[1]?"nesw-resize":"nwse-resize"}
   if(x<0||y<0||x>D.size[0]||y>D.size[1]){P.textContent="";return}
   const s=S.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);
   if(s||!fresh){P.textContent=`x ${num(x)}  y ${num(y)}`+(s?"  solid: "+s.name:"");return}
@@ -336,23 +490,24 @@ function release(cancel){
   const d=drag;drag=null;if(!d)return;
   if(d.kind==="draw"){
     if(!cancel&&d.max[0]>d.min[0]&&d.max[1]>d.min[1]){setTool("select");addSolid(d.min,d.max)}else draw();
-  }else if(d.kind!=="pan"&&d.moved){
-    if(cancel){S=d.before.S;edited()}
+  }else if(d.kind!=="pan"&&d.kind!=="side"&&d.moved){
+    if(cancel){restore(d.before);edited()}
     else{undo.push(d.before);edited()}
-  }else if(d.kind==="pan"&&!d.moved&&sel>=0){sel=-1;panel();draw()}
+  }else if(d.kind==="pan"&&!d.moved&&(sel>=0||selB>=0))choose(-1,-1);
 }
 cv.addEventListener("pointerup",()=>release(false));cv.addEventListener("pointercancel",()=>release(true));
 addEventListener("keydown",e=>{
   if(e.target.matches("input,select"))return;
-  if(e.key==="Escape"){drag?release(true):(setTool("select"),sel=-1,panel(),draw())}
+  if(e.key==="Escape"){drag?release(true):(setTool("select"),choose(-1,-1))}
   else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(!drag)undoLast()}
+  else if(e.target===cv&&selB>=0&&!drag&&(e.key==="Delete"||e.key==="Backspace")){e.preventDefault();removeBoundary()}
   else if(e.target!==cv||sel<0||drag)return;
   else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();removeSolid()}
   else{
     const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,-1],ArrowUp:[0,1]}[e.key];if(!m)return;
-    e.preventDefault();const s=S[sel],h=step()||1/view.s;keep();
+    e.preventDefault();const s=S[sel],h=step()||1/view.s,before=copy([s])[0];keep();
     for(const a of [0,1]){const size=tidy(s.max[a]-s.min[a]);s.min[a]=tidy(Math.min(Math.max(s.min[a]+m[a]*h,0),D.size[a]-size));s.max[a]=tidy(s.min[a]+size)}
-    edited();
+    solidMoved(before,s);edited();
   }
 });
 cv.addEventListener("wheel",e=>{e.preventDefault();if(!D)return;moved=true;const f=Math.exp(-e.deltaY*.0015);
