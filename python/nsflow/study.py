@@ -96,9 +96,10 @@ def _at(pos, f, where):
 
 
 def quantities(results: Path, monitors) -> dict[str, float]:
-    from .post import _csv, nsplot
+    from .fields import _csv
+    from .staggered import load_staggered
     summary = json.loads((results / "summary.json").read_text())
-    F = nsplot.load_staggered(str(results / "fields"))
+    F = load_staggered(str(results / "fields"))
     area = np.outer(np.diff(F.yf), np.diff(F.xf))
     out = {"kinetic energy": float((0.5 * (F.u_centre() ** 2 + F.v_centre() ** 2) * area).sum()
                                    / area.sum())}
@@ -180,7 +181,7 @@ def study(case, folder: Path, force=False, estimate=False) -> dict:
     for name, m, s in zip(NAMES, meshes, settings):
         sub = folder / name
         meshmod.save(case, m, meshmod.report(case, m), sub)
-        jobs.append((sub, s))
+        jobs.append((sub, {**s, "max_frames": 0}))
     summaries = runmod.solve_all(case, jobs)
     h = [cell_size(case, m) for m in meshes]
     found = [quantities(sub / "results", case.monitors) for sub, _ in jobs]

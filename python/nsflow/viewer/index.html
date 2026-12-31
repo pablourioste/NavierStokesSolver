@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mesh viewer</title>
+<title>Navier-Stokes solver</title>
 <link rel="icon" href="data:,">
 <style>
 :root{color-scheme:light dark;--bg:#f6f7f8;--panel:#fff;--ink:#1c2329;--soft:#5b6770;--line:#d5dbe0;--accent:#0b63a5;
@@ -14,7 +14,7 @@
 body{margin:0;height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 340px;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
-h1{font-size:16px;margin:0;margin-right:auto}h2{font-size:14px;margin:20px 0 8px}
+h1{font-size:16px;margin:0}h1 select{font-weight:600}#new,#download{margin-right:auto}#new:has(+#download:not([hidden])){margin-right:0}h2{font-size:14px;margin:20px 0 8px}
 #stage{position:relative;flex:1;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
 #probe,#legend{position:absolute;left:12px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:5px 9px;font-size:12px;pointer-events:none}
@@ -32,6 +32,7 @@ button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);co
 header button.primary,header .tools button{width:auto}#mtools,#rtools{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 progress{width:100%;height:10px;accent-color:var(--accent)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:5px 0;border-top:1px solid var(--line);vertical-align:top}td:last-child{text-align:right;padding-left:12px}
+#timeline{display:flex;gap:12px;align-items:center;padding:8px 16px;border-top:1px solid var(--line)}#timeline button{width:44px}#timeline input{flex:1;padding:0;accent-color:var(--accent)}#timeline output{min-width:92px;text-align:right;font-variant-numeric:tabular-nums}svg .now{stroke:var(--ink);stroke-width:1}
 .note{border-left:3px solid var(--warning);padding:4px 10px;margin:0 0 12px}.note.error{border-color:var(--error)}.note ul,.note p{margin:0}
 figure{margin:18px 0 0}figcaption{display:flex;justify-content:space-between;gap:8px;font-weight:600}figcaption span{font-weight:400;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
 svg{display:block;width:100%;height:auto;overflow:visible}svg text{font-size:11px;fill:var(--soft)}svg .ax{stroke:var(--line);stroke-width:1}svg .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}svg .pt{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}svg .goal{stroke:var(--soft);stroke-dasharray:4 3}svg .cur{stroke:var(--soft)}svg .dot{fill:var(--accent);stroke:var(--panel);stroke-width:2}
@@ -48,7 +49,7 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 <body>
 <main>
 <header>
- <h1 id="title">Mesh viewer</h1>
+ <h1 id="title"><select id="case" aria-label="Case"></select></h1> <button id="new">New case</button><button id="download" hidden>Download case</button>
  <span class="tools" role="group" aria-label="View"><button id="vmesh" aria-pressed="true">Mesh</button><button id="vresults" aria-pressed="false">Results</button></span>
  <span id="mtools"><span class="tools" role="group" aria-label="Tool"><button id="tselect" aria-pressed="true">Select</button><button id="tdraw" aria-pressed="false">Draw rectangle</button></span>
  <button id="undo">Undo</button>
@@ -63,7 +64,8 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
  <button id="fit">Fit</button>
  <button id="run" class="primary">Run</button>
 </header>
-<div id="stage"><canvas id="c" tabindex="0" aria-label="Geometry and mesh"></canvas><div id="probe"></div><div id="legend"></div></div>
+<div id="stage"><canvas id="c" tabindex="0" aria-label="Geometry, mesh and results"></canvas><div id="probe"></div><div id="legend"></div></div>
+<div id="timeline" hidden><button id="play" aria-label="Play">▶</button><input id="time" type="range" min="0" step="1" aria-label="Time"><output id="now"></output></div>
 </main>
 <aside>
 <div id="meshpane">
@@ -97,6 +99,21 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
   <p id="bnote" class="soft" style="margin:4px 0"></p>
  </form>
  <div class="row"><button id="split">Split in two</button><button id="bdel">Remove part</button></div>
+ <h2>Physics</h2>
+ <form id="sform">
+  <label class="f">Reynolds number <input name="physics.Re" type="number" min="0" step="any"></label>
+  <label class="f thermal">Rayleigh number <input name="physics.Ra" type="number" min="0" step="any" placeholder="no buoyancy"></label>
+  <label class="f thermal">Prandtl number <input name="physics.Pr" type="number" min="0" step="any" required></label>
+  <label class="f">Reference length <input name="physics.length" type="number" min="0" step="any" required></label>
+  <label class="f">Reference speed <input name="physics.velocity" type="number" min="0" step="any" required></label>
+  <h2>Time</h2>
+  <label class="f">Simulated time <input name="time.t_end" type="number" min="0" step="any" placeholder="no limit"></label>
+  <label class="f">Most steps <input name="time.max_steps" type="number" min="1" step="1" placeholder="no limit"></label>
+  <label class="f">Time step <input name="time.dt" type="number" min="0" step="any" placeholder="auto"></label>
+  <label class="f">Steady below change rate <input name="time.steady_tol" type="number" min="0" step="any" required></label>
+  <label class="f">Save a frame every <input name="output.frame_interval" type="number" min="0" step="any" placeholder="auto"></label>
+  <label class="f">Save frames from time <input name="output.frame_start" type="number" min="0" step="any" required></label>
+ </form>
  <h2>Mesh settings</h2>
  <p id="zones" class="soft" hidden>This case uses hand-tuned zones. Changing a setting, a solid or the extent of a boundary switches to an automatic mesh; saving replaces the zones in the file.</p>
  <form id="form">
@@ -131,12 +148,14 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 "use strict";
 const $=id=>document.getElementById(id), cv=$("c"), ctx=cv.getContext("2d"), form=$("form");
 let D=null, G=null, view=null, dirty=false, stamp=null, seq=0, timer=null, moved=false;
-let S=[], B=[], sel=-1, selB=-1, auto=false, tool="select", fresh=true, undo=[], drag=null;
+let S=[], B=[], P=null, setupChanged=false, sel=-1, selB=-1, auto=false, tool="select", fresh=true, undo=[], drag=null;
 const solidForm=$("solidform"), bForm=$("bform"), tidy=v=>Number(v.toPrecision(12));
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue("--"+n).trim();
 const num=(v,digits=3)=>String(Number(Number(v).toPrecision(digits)));
 
 async function call(url,body){
+  if(window.nsCall){const [status,text]=await window.nsCall(url,body),j=JSON.parse(text);   // browser version
+    if(status!==200)throw new Error((j.problems||["request failed"]).join("\n"));return j}
   const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json();
   if(!r.ok) throw new Error((j.problems||["request failed"]).join("\n"));
@@ -150,6 +169,7 @@ function say(t,bad){$("msg").textContent=t;$("msg").className=bad?"error":"soft"
 function accept(d,keepForm){
   if(!keepForm){S=d.solids.map(s=>({was:s.name,name:s.name,min:[...s.min],max:[...s.max],temperature:s.temperature}));
     B=d.boundaries.map(b=>({...b,was:b.name,range:[...b.range],velocity:[...b.velocity]}));
+    P=structuredClone(d.setup);setupChanged=false;setupPanel();
     undo=[];auto=false;if(sel>=S.length)sel=-1;if(selB>=B.length)selB=-1}
   fresh=true;
   const first=!D||D.size[0]!==d.size[0]||D.size[1]!==d.size[1];
@@ -162,7 +182,7 @@ function accept(d,keepForm){
   G={x:m.x_faces,y:m.y_faces,dx,dy,jx:jump(dx),jy:jump(dy),solid,nx,ny};
   if(!keepForm) for(const e of form.elements) e.value=d.settings[e.name]??"";
   $("zones").hidden=d.settings.mode!=="zones";
-  $("title").textContent=d.name;document.title=d.name+" mesh";
+  document.title=d.name+" - Navier-Stokes solver";$("case").value=d.name;
   const r=d.report,c=r.cells;
   $("summary").textContent=`${c.x} × ${c.y} cells, ${c.fluid} fluid. Sizes ${num(r.h_min)} to ${num(r.h_max)}.`
     +(r.time.steps?` Up to ${r.time.steps} steps.`:"");
@@ -262,7 +282,7 @@ function draw(){
 }
 function settings(){const o={};for(const e of form.elements)o[e.name]=e.name==="level"?e.value:e.value===""?null:Number(e.value);return o}
 // A hand-tuned grid is kept as long as only the conditions change.
-const edits=()=>({settings:auto||D.settings.mode!=="zones"?settings():null,solids:S,boundaries:B});
+const edits=()=>({settings:auto||D.settings.mode!=="zones"?settings():null,solids:S,boundaries:B,setup:setupChanged?P:null});
 function touch(){dirty=true;seq++;able(false);clearTimeout(timer);timer=setTimeout(remesh,350)}
 async function remesh(){
   if(!form.checkValidity()){say("Some setting is out of range.",true);return}
@@ -272,6 +292,17 @@ async function remesh(){
 }
 form.addEventListener("input",()=>{auto=true;touch()});
 form.addEventListener("submit",e=>e.preventDefault());
+const setupForm=$("sform");
+function setupPanel(){for(const e of setupForm.elements)if(e!==document.activeElement){const [a,b]=e.name.split(".");e.value=P[a][b]??""}}
+setupForm.addEventListener("submit",e=>e.preventDefault());
+setupForm.addEventListener("focusin",()=>typing=false);
+setupForm.addEventListener("focusout",()=>setTimeout(setupPanel));
+setupForm.addEventListener("input",e=>{
+  const i=e.target,[a,b]=i.name.split(".");
+  if(!i.checkValidity()){seq++;clearTimeout(timer);dirty=true;able(false);say("Complete the physics and time values.",true);return}
+  if(!typing){keep();typing=true}
+  P[a][b]=i.value===""?null:Number(i.value);setupChanged=true;panel();touch();
+});
 async function reload(note){
   clearTimeout(timer);const me=++seq;
   try{const d=await call("/api/case");if(me!==seq)return;dirty=false;accept(d);say(note||"");if(!opened){opened=true;openFirst()}able(true)}
@@ -287,7 +318,7 @@ $("save").onclick=async()=>{
   if(me===seq)able(true);
 };
 setInterval(async()=>{
-  let s;try{const j=await call("/api/stamp");s=j.stamp;progress(j.run)}catch{return}
+  let s;if(!D||!opened)return;const was=D.name;try{const j=await call("/api/stamp");s=j.stamp;if(!D||D.name!==was)return;if(D.file!==j.file){await openedElsewhere();return}progress(j.run)}catch{return}
   if(stamp!==null&&s!==stamp){
     if(dirty){say("case.toml changed on disk. Your settings are kept: press Reload file to discard them.",true)}
     else reload("The file changed: reloaded.");
@@ -299,8 +330,9 @@ $("fit").onclick=()=>{fit();draw()};$("color").onchange=draw;$("grid").onchange=
 // ---- editing solids -------------------------------------------------------
 const copy=a=>a.map(s=>({...s,min:[...s.min],max:[...s.max]}));
 const copyB=a=>a.map(b=>({...b,range:[...b.range],velocity:[...b.velocity]}));
-const state=()=>({S:copy(S),B:copyB(B),sel,selB,auto});
-function restore(u){({S,B,sel,selB,auto}=u)}
+async function openedElsewhere(){stamp=null;opened=false;R=Live=null;D=null;setMode("mesh");await listCases();await reload()}
+const state=()=>({S:copy(S),B:copyB(B),P:structuredClone(P),setupChanged,sel,selB,auto});
+function restore(u){({S,B,P,setupChanged,sel,selB,auto}=u);setupPanel()}
 function choose(solid,boundary){sel=solid;selB=boundary;panel();draw()}
 function keep(){undo.push(state());if(undo.length>100)undo.shift()}
 function edited(){fresh=false;panel();draw();touch()}
@@ -548,13 +580,32 @@ cv.addEventListener("wheel",e=>{e.preventDefault();if(!D)return;moved=true;const
   view.x=e.offsetX-(e.offsetX-view.x)*f;view.y=e.offsetY-(e.offsetY-view.y)*f;view.s*=f;draw()},{passive:false});
 new ResizeObserver(()=>{if(D){if(!moved)fit();draw()}}).observe($("stage"));
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
+// ---- cases -----------------------------------------------------------------
+async function listCases(){
+  const {cases,open}=await call("/api/cases");
+  if(!cases.includes(open))cases.unshift(open);
+  $("case").replaceChildren(...cases.map(c=>new Option(c,c)));$("case").value=open;
+}
+async function openCase(url,name){
+  try{await call(url,{name})}catch(e){if(D)$("case").value=D.name;alert(e.message);return}
+  stopPlaying();R=Live=null;live={state:"idle",id:live.id,busy:false};opened=false;stamp=null;D=null;
+  $("progress").hidden=$("outcome").hidden=true;setMode("mesh");await listCases();await reload();
+}
+$("case").onchange=()=>{const name=$("case").value;
+  if(dirty&&!confirm("Changes that are not saved will be lost. Open "+name+"?")){$("case").value=D.name;return}
+  openCase("/api/open",name)};
+$("new").onclick=()=>{const name=prompt("Name of the new case. It starts as a copy of the saved "+D.name+".");if(name)openCase("/api/new",name.trim())};
+$("download").hidden=!window.nsCall;
+$("download").onclick=async()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([(await call("/api/source")).text],{type:"text/plain"}));a.download="case.toml";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+
 // ---- running and results ---------------------------------------------------
-let mode="mesh", R=null, opened=false, asked=0;
-function extent(){return mode==="results"&&R?R.size:D.size}
+let mode="mesh", R=null, Live=null, opened=false, asked=0;
+const shown=()=>live.state==="running"&&Live||R;   // the run in progress, or finished results
+function extent(){const V=shown();return mode==="results"&&V?V.size:D.size}
 function setMode(m){
   const old=D?extent().join():"";mode=m;
   $("vmesh").setAttribute("aria-pressed",m==="mesh");$("vresults").setAttribute("aria-pressed",m==="results");
-  $("mtools").hidden=$("meshpane").hidden=m!=="mesh";$("rtools").hidden=m!=="results"||!R;$("respane").hidden=m!=="results";
+  $("mtools").hidden=$("meshpane").hidden=m!=="mesh";$("rtools").hidden=m!=="results"||!shown();if(m!=="results")stopPlaying();timeline();$("respane").hidden=m!=="results";
   $("probe").textContent="";
   if(D){if(extent().join()!==old)fit();notes();draw()}
 }
@@ -569,18 +620,82 @@ async function loadResults(label){
   try{d=await call("/api/results?label="+encodeURIComponent(label))}
   catch(e){if(me===asked){R=null;$("outcome").hidden=$("rtools").hidden=true;notes(e.message);draw()}return}
   if(me!==asked)return;
-  const f32=s=>new Float32Array(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer), first=!R, size=D?extent().join():"";
-  R={...d,x:d.x_faces,y:d.y_faces,nx:d.x_faces.length-1,ny:d.y_faces.length-1,psi:f32(d.psi),fields:d.fields.map(f=>({...f,data:f32(f.data)}))};
-  R.size=[R.x[R.nx],R.y[R.ny]];R.lines=isolines(R,18);
+  stopPlaying();const size=D?extent().join():"";R=unpack(d);R.times=[...d.frames,{step:d.summary.steps,time:d.summary.time}];R.at=R.times.length-1;R.cache=new Map();
   D.results=D.results.filter(r=>r.label!==d.label).concat({label:d.label,current:d.current&&!dirty}).sort((a,b)=>a.label<b.label?-1:1);
-  const was=$("field").value,cap=n=>n[0].toUpperCase()+n.slice(1);
-  $("field").replaceChildren(...R.fields.map(f=>new Option(cap(f.name),f.name)));if(R.fields.some(f=>f.name===was))$("field").value=was;
+  listFields(R);
   $("level").replaceChildren(...D.results.map(r=>new Option(r.label,r.label)));$("level").value=R.label;$("levels").hidden=D.results.length<2;
   outcome();buttons();
-  if(mode==="results"){$("rtools").hidden=false;if(extent().join()!==size)fit();notes();draw()}
+  if(mode==="results"){$("rtools").hidden=false;timeline();if(extent().join()!==size)fit();notes();draw()}
 }
 $("vmesh").onclick=()=>setMode("mesh");$("vresults").onclick=()=>showResults();
-$("field").onchange=$("stream").onchange=draw;$("level").onchange=()=>loadResults($("level").value);
+$("stream").onchange=draw;$("field").onchange=()=>R&&shown()===R?seek(R.at):draw();$("level").onchange=()=>loadResults($("level").value);
+
+const f32=s=>new Float32Array(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer);
+function unpack(d){
+  const V={...d,x:d.x_faces,y:d.y_faces,nx:d.x_faces.length-1,ny:d.y_faces.length-1,psi:f32(d.psi),fields:d.fields.map(f=>({...f,data:f32(f.data)}))};
+  V.size=[V.x[V.nx],V.y[V.ny]];return V;
+}
+function listFields(V){
+  const was=$("field").value,names=V.fields.map(f=>f.name);
+  if([...$("field").options].map(o=>o.value).join()===names.join())return;
+  $("field").replaceChildren(...names.map(n=>new Option(n[0].toUpperCase()+n.slice(1),n)));if(names.includes(was))$("field").value=was;
+}
+
+// Saved frames: R.times lists them and ends with the final fields; R.at is the one shown.
+let playing=0;
+const isLast=i=>i===R.times.length-1;
+function timeline(){
+  const V=shown(),run=V&&V===Live;$("timeline").hidden=mode!=="results"||!V||!run&&R.times.length<2;
+  $("play").hidden=$("time").hidden=!!run;
+  if(run)$("now").textContent="Live, t = "+num(Live.time);
+  else if(R){$("time").max=R.times.length-1;$("time").value=R.at;$("now").textContent="t = "+num(R.times[R.at].time);for(const p of $("plots").children)p.mark?.(isLast(R.at)?null:R.times[R.at].time)}
+  $("play").textContent=playing?"❚❚":"▶";$("play").setAttribute("aria-label",playing?"Pause":"Play");
+}
+// What to draw at time i, or null until it arrives.
+function instant(V,name){
+  if(V===Live||isLast(V.at))return {data:V.fields.find(f=>f.name===name).data,flow:V};
+  const c=V.cache.get(V.times[V.at].step+name);return c?{data:c.data,flow:c}:V.last&&V.last.name===name?{data:V.last.data,flow:V.last}:null;
+}
+async function fetchFrame(V,i){
+  const name=$("field").value;if(i===V.times.length-1)return;
+  const key=V.times[i].step+name;if(V.cache.has(key))return V.cache.get(key);
+  const d=await call(`/api/frame?label=${encodeURIComponent(V.label)}&step=${V.times[i].step}&field=${name}`);
+  const c={name,data:f32(d.data),psi:f32(d.psi),x:V.x,y:V.y,nx:V.nx,ny:V.ny};V.cache.set(key,c);
+  // About 300 MB at most.
+  while(V.cache.size>4e7/V.psi.length)V.cache.delete(V.cache.keys().next().value);
+  return c;
+}
+async function seek(i){
+  const V=R;V.at=i;timeline();
+  try{const c=await fetchFrame(V,i);if(V===R&&V.at===i){V.last=c||null;if(mode==="results")draw()}}
+  catch(e){if(V===R)notes(e.message);return false}
+  return V===R;
+}
+function stopPlaying(){playing=0;if($("play"))$("play").textContent="▶"}
+async function play(){
+  if(playing){stopPlaying();timeline();return}
+  const me=playing=performance.now();if(isLast(R.at))R.at=0;
+  while(playing===me){
+    const t=performance.now();
+    if(!await seek(R.at)){stopPlaying();break}
+    // 16 frames a second when they load that fast.
+    await new Promise(r=>setTimeout(r,Math.max(0,60-(performance.now()-t))));
+    if(playing!==me)break;
+    R.at=(R.at+1)%R.times.length;
+  }
+  if(!playing)timeline();
+}
+$("play").onclick=play;$("time").oninput=()=>{stopPlaying();seek(Number($("time").value))};
+addEventListener("keydown",e=>{if(e.key===" "&&mode==="results"&&R&&shown()===R&&R.times.length>1&&!e.target.matches("button,select,input:not([type=range])")){e.preventDefault();play()}});
+let loadingLive=false;
+async function refreshLive(){
+  if(loadingLive||mode!=="results")return;loadingLive=true;
+  try{const d=await call("/api/live");
+    if(live.state==="running"&&!(Live&&Live.step===d.step)){const size=extent().join(),first=!Live;Live=unpack(d);listFields(Live);
+      $("rtools").hidden=mode!=="results";$("levels").hidden=true;timeline();if(extent().join()!==size)fit();if(first)notes();if(mode==="results")draw()}
+  }catch{}   // no frame yet
+  loadingLive=false;
+}
 
 function duration(s){s=Math.round(s);return s<60?s+" s":s<3600?`${Math.floor(s/60)} min ${s%60} s`:`${Math.floor(s/3600)} h ${Math.floor(s%3600/60)} min`}
 function rows(table,list){table.replaceChildren(...list.map(([a,b])=>{const r=document.createElement("tr");for(const v of [a,b]){const c=document.createElement("td");c.textContent=v;r.append(c)}return r}))}
@@ -589,8 +704,8 @@ function notes(error){
   const out=[],add=(text,bad)=>{const p=document.createElement("div");p.className="note"+(bad?" error":"");p.style.whiteSpace="pre-line";p.textContent=text;out.push(p)};
   if(error)add(error,true);
   if(live.state==="failed")add("The run failed.\n"+live.problems.join("\n"),true);
-  if(live.figures&&!["drawing","ready"].includes(live.figures))add(live.figures,true);
-  if(R&&live.state==="running")add("The map shows the previous results until this run ends.");
+  if(live.figures&&!["drawing","ready","none"].includes(live.figures))add(live.figures,true);
+  if(R&&live.state==="running"){if(!Live)add("The map shows the previous results for now.")}
   else if(R&&stale())add("The case has changed since these results. Run it again to update them.");
   if(R&&live.state!=="running"&&!stale()){
     if(R.summary.status==="interrupted")add("This run was stopped before its end.");
@@ -605,14 +720,14 @@ function quantity(k){
   return m[k]||(k.startsWith("Nu_solid_")?"mean Nusselt number, "+k.slice(9):k.startsWith("Nu_")?"mean Nusselt number, "+k.slice(3):k);
 }
 function outcome(){
-  const s=R.summary,cap=t=>t[0].toUpperCase()+t.slice(1),v=n=>n===null?"not periodic":num(n,5);
+  if(shown()!==R)return;const s=R.summary,cap=t=>t[0].toUpperCase()+t.slice(1),v=n=>n===null?"not periodic":num(n,5);
   $("outcome").hidden=false;
   rows($("rtable"),[["Outcome",{steady:"Steady",finished:unsteady()?"Not steady":"Completed",interrupted:"Stopped early"}[s.status]||s.status],
     ["Mesh",`${R.nx} × ${R.ny} cells`],["Simulated time",num(s.time)],["Steps",String(s.steps)],["Took",duration(s.seconds)],
     ["Largest divergence",num(s.max_divergence)],...("mass_imbalance" in s?[["Mass imbalance",num(s.mass_imbalance)]]:[]),
     ...Object.entries(s.monitors).flatMap(([m,o])=>Object.entries(o).map(([k,q])=>[cap(quantity(k))+(m.startsWith("forces:")?", "+m.slice(7):""),v(q)]))]);
   $("plots").replaceChildren(...R.plots.map(plot));
-  $("rfolder").textContent=`Fields for ParaView, data and figures are in ${R.folder}.`;
+  $("rfolder").hidden=!!window.nsCall;$("rfolder").textContent=`Fields for ParaView, data and figures are in ${R.folder}.`;
 }
 
 function progress(r){
@@ -628,6 +743,7 @@ function progress(r){
     $("phist").replaceChildren(...(r.history.length>1?[plot({title:"Change rate",xlabel:"t",x:r.history.map(h=>h[0]),y:r.history.map(h=>h[1]),log:true,goal:r.steady_tol||null})]:[]));
   }
   if(was.busy!==r.busy)buttons();
+  if(on){stopPlaying();$("outcome").hidden=true;if(was.id!==r.id)Live=null;if(r.step!==was.step||!Live)refreshLive()}else if(changed){Live=null;$("outcome").hidden=!R;if(R)listFields(R);timeline();draw()}
   if(!changed)return;
   if(on&&!was.id&&mode==="mesh")setMode("results");
   if(r.state==="done"&&was.state==="running"){if(mode==="results")loadResults(r.label);else{D.results=D.results.filter(q=>q.label!==r.label).concat({label:r.label,current:!dirty});R=null;buttons();say("The run has ended: see Results.")}}
@@ -667,27 +783,27 @@ function isolines(R,n){
 }
 const paint=document.createElement("canvas");
 function drawResults(W,H,r){
-  const L=$("legend"),[Lx,Ly]=extent();
+  const L=$("legend"),[Lx,Ly]=extent(),V=shown();
   ctx.fillStyle=css("fluid");ctx.fillRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);
-  if(!R){
+  if(!V){
     L.replaceChildren();ctx.fillStyle=css("solid");
     for(const s of S)ctx.fillRect(X(s.min[0]),Y(s.max[1]),(s.max[0]-s.min[0])*view.s,(s.max[1]-s.min[1])*view.s);
     ctx.strokeStyle=css("wall");ctx.lineWidth=2;ctx.strokeRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);return;
   }
-  const f=R.fields.find(f=>f.name===$("field").value)||R.fields[0],[lo,hi]=f.limits;
+  const f=V.fields.find(f=>f.name===$("field").value)||V.fields[0],now=instant(V,f.name),[lo,hi]=f.limits;
   // One colour per screen pixel, straight from the data.
   const xa=Math.max(Math.round(X(0)*r),0),xb=Math.min(Math.round(X(Lx)*r),cv.width),ya=Math.max(Math.round(Y(Ly)*r),0),yb=Math.min(Math.round(Y(0)*r),cv.height),w=xb-xa,h=yb-ya;
-  if(w>0&&h>0){
+  if(w>0&&h>0&&now){
     const find=(n,edges,cells,at)=>{const id=new Int32Array(n),t=new Float32Array(n);let k=0;
       for(let q=0;q<n;q++){const v=at(q);while(k<cells-1&&edges[k+1]<=v)k++;id[q]=k;t[q]=Math.min(Math.max((v-edges[k])/(edges[k+1]-edges[k]),0),1)}return[id,t]};
-    const [ci,ct]=find(w,R.x,R.nx,q=>((xa+q+.5)/r-view.x)/view.s),[ri,rt]=find(h,R.y,R.ny,q=>(view.y-(yb-q-.5)/r)/view.s);
-    const img=ctx.createImageData(w,h),px=img.data,lut=new Uint8ClampedArray(1024*3),span=hi-lo||1,cols=f.corners?R.nx+1:R.nx;
-    for(let k=0;k<1024;k++){const z=k/1023*63,m=Math.min(Math.floor(z),62);for(let c=0;c<3;c++)lut[3*k+c]=f.colors[m][c]+(f.colors[m+1][c]-f.colors[m][c])*(z-m)}
+    const [ci,ct]=find(w,V.x,V.nx,q=>((xa+q+.5)/r-view.x)/view.s),[ri,rt]=find(h,V.y,V.ny,q=>(view.y-(yb-q-.5)/r)/view.s);
+    const img=ctx.createImageData(w,h),px=img.data,lut=new Uint8ClampedArray(1024*3),span=hi-lo||1,cols=f.corners?V.nx+1:V.nx;
+    for(let k=0;k<1024;k++){const n=f.colors.length-1,z=k/1023*n,m=Math.min(Math.floor(z),n-1);for(let c=0;c<3;c++)lut[3*k+c]=f.colors[m][c]+(f.colors[m+1][c]-f.colors[m][c])*(z-m)}
     for(let q=0;q<h;q++){
       const j=ri[q],b=rt[q];let o=(h-1-q)*w*4;
       for(let p=0;p<w;p++,o+=4){
-        const k=j*cols+ci[p];let v=f.data[k];
-        if(f.corners){const a=ct[p];v=(v*(1-a)+f.data[k+1]*a)*(1-b)+(f.data[k+cols]*(1-a)+f.data[k+cols+1]*a)*b}
+        const k=j*cols+ci[p];let v=now.data[k];
+        if(f.corners){const a=ct[p];v=(v*(1-a)+now.data[k+1]*a)*(1-b)+(now.data[k+cols]*(1-a)+now.data[k+cols+1]*a)*b}
         if(v!==v)continue;
         const m=3*Math.min(Math.max(Math.round((v-lo)/span*1023),0),1023);
         px[o]=lut[m];px[o+1]=lut[m+1];px[o+2]=lut[m+2];px[o+3]=255;
@@ -696,12 +812,13 @@ function drawResults(W,H,r){
     paint.width=w;paint.height=h;paint.getContext("2d").putImageData(img,0,0);
     ctx.imageSmoothingEnabled=false;ctx.drawImage(paint,xa/r,ya/r,w/r,h/r);
   }
-  if($("stream").checked){
-    const p=new Path2D();p.addPath(R.lines,new DOMMatrix([view.s,0,0,-view.s,view.x,view.y]));
+  if($("stream").checked&&now){
+    now.flow.lines??=isolines(now.flow,18);
+    const p=new Path2D();p.addPath(now.flow.lines,new DOMMatrix([view.s,0,0,-view.s,view.x,view.y]));
     ctx.strokeStyle=f.name==="speed"?"rgba(255,255,255,.7)":"rgba(0,0,0,.55)";ctx.lineWidth=.9;ctx.stroke(p);
   }
   ctx.font="12px system-ui,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.lineWidth=2;ctx.strokeStyle=css("wall");
-  for(const s of R.solids){
+  for(const s of V.solids){
     const x=X(s.min[0]),y=Y(s.max[1]),w=(s.max[0]-s.min[0])*view.s,h=(s.max[1]-s.min[1])*view.s;
     ctx.fillStyle=css("solid");ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
     if(w>ctx.measureText(s.name).width+8&&h>16){ctx.fillStyle=css("panel");ctx.fillText(s.name,x+w/2,y+h/2)}
@@ -709,18 +826,19 @@ function drawResults(W,H,r){
   ctx.strokeRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);
   const key=document.createElement("span"),bar=document.createElement("span");key.className="key";bar.className="ramp";
   const clipped=f.name==="pressure"||f.name==="vorticity";
-  bar.style.background=`linear-gradient(90deg,${f.colors.filter((_,k)=>k%7===0).map(c=>`rgb(${c.join()})`).join()})`;
+  bar.style.background=`linear-gradient(90deg,${f.colors.map(c=>`rgb(${c.join()})`).join()})`;
   const name=document.createElement("b");name.textContent=f.name[0].toUpperCase()+f.name.slice(1);
   key.append(name,num(lo)+(clipped?" or less":""),bar,num(hi)+(clipped?" or more":""));L.replaceChildren(key);
 }
 function probeResults(x,y){
-  if(!R||x<0||y<0||x>R.size[0]||y>R.size[1])return "";
-  const s=R.solids.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);let out=`x ${num(x)}  y ${num(y)}`;
+  const V=shown();if(!V||x<0||y<0||x>V.size[0]||y>V.size[1])return "";
+  const s=V.solids.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);let out=`x ${num(x)}  y ${num(y)}`;
   if(s)return out+"  solid: "+s.name;
-  let i=0,j=0;while(i<R.nx-1&&R.x[i+1]<x)i++;while(j<R.ny-1&&R.y[j+1]<y)j++;
-  for(const f of R.fields){let k=j*R.nx+i;
-    if(f.corners)k=(j+(y-R.y[j]>R.y[j+1]-y?1:0))*(R.nx+1)+i+(x-R.x[i]>R.x[i+1]-x?1:0);
-    out+=`  ${f.name} ${num(f.data[k])}`}
+  let i=0,j=0;while(i<V.nx-1&&V.x[i+1]<x)i++;while(j<V.ny-1&&V.y[j+1]<y)j++;
+  const all=V===Live||isLast(V.at);
+  for(const f of V.fields){if(!all&&f.name!==$("field").value)continue;let k=j*V.nx+i;
+    if(f.corners)k=(j+(y-V.y[j]>V.y[j+1]-y?1:0))*(V.nx+1)+i+(x-V.x[i]>V.x[i+1]-x?1:0);
+    out+=`  ${f.name} ${num(all?f.data[k]:instant(V,f.name)?.data[k])}`}
   return out;
 }
 
@@ -739,7 +857,7 @@ function plot(p){
   svg.append(c,el("path",{class:"ln","clip-path":`url(#${id})`,d:"M"+p.x.map((v,k)=>px(v).toFixed(1)+","+Math.max(-999,Math.min(999,py(f(p.y[k])))).toFixed(1)).join("L")}));
   if(p.goal)svg.append(el("line",{class:"goal",x1:l,x2:w-6,y1:py(f(p.goal)),y2:py(f(p.goal))}));
   for(const q of pts)svg.append(el("circle",{class:"pt",cx:px(q[0]),cy:py(q[1]),r:3.5}));
-  const cur=el("line",{class:"cur",y1:6,y2:h-b,visibility:"hidden"}),dot=el("circle",{class:"dot",r:4,visibility:"hidden"});svg.append(cur,dot);
+  const cur=el("line",{class:"cur",y1:6,y2:h-b,visibility:"hidden"}),dot=el("circle",{class:"dot",r:4,visibility:"hidden"});const mark=el("line",{class:"now",y1:6,y2:h-b,visibility:"hidden"});svg.append(mark,cur,dot);
   const fig=document.createElement("figure"),cap=document.createElement("figcaption"),read=document.createElement("span");
   const idle=p.points_name?"— computed   ○ "+p.points_name:p.goal?"dashed: where it stops":"";read.textContent=idle;cap.append(p.title,read);fig.append(cap,svg);
   svg.addEventListener("pointermove",e=>{
@@ -752,9 +870,11 @@ function plot(p){
     read.textContent=`${p.xlabel} ${num(p.x[k])}, ${p.ylabel||"value"} ${Number(p.y[k]).toPrecision(4)}`;
   });
   svg.addEventListener("pointerleave",()=>{cur.setAttribute("visibility","hidden");dot.setAttribute("visibility","hidden");read.textContent=idle});
+  if(p.xlabel==="t")fig.mark=v=>{mark.setAttribute("visibility",v===null?"hidden":"visible");if(v!==null){mark.setAttribute("x1",px(v));mark.setAttribute("x2",px(v))}};
   return fig;
 }
-reload();
+async function begin(){await listCases();await reload()}
+if(!window.nsCall)begin();
 </script>
 </body>
 </html>

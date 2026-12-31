@@ -43,6 +43,7 @@ run; `./ns new my_case --template NAME` copies one of them:
 
 | Case | Shows |
 |---|---|
+| `vortex_street` | a flow that never gets steady; what `./ns view` opens |
 | `lid_driven_cavity` | a moving wall; validated against Ghia et al. |
 | `differentially_heated_cavity` | energy equation and buoyancy; validated against de Vahl Davis |
 | `square_cylinder_breuer` | a solid in a channel, forces; validated against Breuer et al. |

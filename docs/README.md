@@ -8,6 +8,7 @@ Start here. Every question below points to the one page that answers it.
 |---|---|
 | build the code and run a first case | [getting_started.md](getting_started.md) |
 | define a geometry, mesh it, solve it and view it; every key of `case.toml` | [meshing.md](meshing.md) |
+| simulate a flow that changes in time, and animate it | [meshing.md](meshing.md#flows-that-change-in-time) |
 | know what is written where | [outputs.md](outputs.md) |
 | see the equations solved in each scenario | [theory/equations.md](theory/equations.md) |
 | understand the staggered grid, zones and stretching | [theory/mesh.md](theory/mesh.md) |

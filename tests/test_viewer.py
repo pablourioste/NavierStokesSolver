@@ -11,9 +11,10 @@ import numpy as np
 import pytest
 import tomlkit
 
-from nsflow import mesh, post, run
+from nsflow import fields as fld
+from nsflow import mesh, run
 from nsflow.case import CASES_DIR, CaseError, load_case
-from nsflow.viewer import server
+from nsflow.viewer import app, edits, server
 
 CASES = sorted(p.parent.name for p in CASES_DIR.glob("*/case.toml"))
 SETTINGS = {"level": "coarse", "growth": 1.08, "cells_gap": 12, "h_wall": None, "h_max": None}
@@ -23,7 +24,7 @@ needs_solver = pytest.mark.skipif(not run.SOLVER.exists(), reason="build the sol
 @pytest.fixture
 def serve(tmp_path, monkeypatch):
     monkeypatch.setattr(mesh, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(server, "ROOT", tmp_path)
+    monkeypatch.setattr(app, "ROOT", tmp_path)
     running = []
 
     def start(name):
@@ -229,7 +230,7 @@ def test_run_and_results(serve, tmp_path):
     assert call("/api/case")[1]["results"] == [{"label": "coarse", "current": True}]
     status, got = call("/api/results?label=coarse")
     assert status == 200 and got["current"] and got["summary"]["steps"] == 150
-    m, _, F = post.load(results)
+    m, _, F = fld.load(results)
     nx, ny = m["nx"], m["ny"]
     fields = {f["name"]: decode(f["data"]) for f in got["fields"]}
     assert len(fields["speed"]) == nx * ny and len(fields["vorticity"]) == (nx + 1) * (ny + 1)
@@ -259,8 +260,8 @@ def test_stop_keeps_results(serve):
 def test_failed_run_is_reported(serve, monkeypatch):
     path, call = serve("l_cavity")
     shorten(path, 5000)
-    real = server.runmod.config
-    monkeypatch.setattr(server.runmod, "config", lambda c, m: {**real(c, m), "dt": 1.0})
+    real = app.runmod.config
+    monkeypatch.setattr(app.runmod, "config", lambda c, m: {**real(c, m), "dt": 1.0})
     assert call("/api/run", {"settings": SETTINGS})[0] == 200
     run = wait(call, lambda r: not r["busy"])
     assert run["state"] == "failed" and "diverged" in run["problems"][0]
@@ -287,3 +288,87 @@ def test_two_runs_cannot_share_a_folder(tmp_path):
     with run._claim(tmp_path), pytest.raises(CaseError, match="another run"):
         with run._claim(tmp_path):
             pass
+
+
+SETUP = {"physics": {"Re": 80, "Ra": None, "Pr": 0.71, "length": 0.125, "velocity": 1.0},
+         "time": {"dt": None, "t_end": None, "max_steps": 60, "steady_tol": 0},
+         "output": {"frame_interval": None, "frame_start": 0}}
+
+
+def test_edit_physics_and_time(serve):
+    path, call = serve("vortex_street")
+    status, out = call("/api/save", {"setup": SETUP})
+    assert status == 200, out
+    case = load_case(path)
+    assert case.physics.Re == 80 and case.time.max_steps == 60 and case.time.t_end is None
+    assert case.time.dt is None
+    assert "# based on the side of the cylinder" in path.read_text()
+    before = path.read_text()
+    bad = {**SETUP, "physics": {**SETUP["physics"], "Re": -1}}
+    assert call("/api/save", {"setup": bad})[0] == 422
+    assert path.read_text() == before
+
+
+@needs_solver
+def test_frames_are_saved_and_served(serve, tmp_path):
+    path, call = serve("vortex_street")
+    assert call("/api/run", {"setup": SETUP})[0] == 200
+    assert wait(call, lambda r: r["state"] == "done")
+    r = call("/api/results?label=coarse")[1]
+    steps = [f["step"] for f in r["frames"]]
+    assert steps == list(range(60))            # the end is the result itself
+    nodes = len(r["x_faces"]) * len(r["y_faces"])
+    status, f = call("/api/frame?label=coarse&step=30&field=vorticity")
+    assert status == 200 and decode(f["data"]).size == decode(f["psi"]).size == nodes
+    for bad in ("step=9999&field=vorticity", "step=30&field=nope", "step=../../x&field=speed", ""):
+        assert call(f"/api/frame?label=coarse&{bad}")[0] == 422
+    # The last frame on disk is the final state.
+    results = tmp_path / "runs" / path.parent.name / "coarse" / "results"
+    m, _, F = fld.load(results)
+    last = fld.load_frame(results, m, 60)
+    assert np.allclose(last.u, F.u, atol=1e-6) and np.allclose(last.p, F.p, rtol=1e-6, atol=1e-6)
+
+
+@needs_solver
+@pytest.mark.parametrize("extra, count, first, gap", [
+    ("", None, 0, None), ("frames = 0", 0, None, None), ("frames = 10", None, 0, None),
+    ("frame_interval = 0.0135\nframe_start = 0.054", 9, 0.054, 0.0135)])
+def test_number_of_frames(tmp_path, monkeypatch, extra, count, first, gap):
+    monkeypatch.setattr(mesh, "RUNS_DIR", tmp_path / "runs")
+    (tmp_path / "vs").mkdir()
+    text = (CASES_DIR / "vortex_street" / "case.toml").read_text()
+    text = text.replace("t_end = 15.0", "max_steps = 300").replace('dt = "auto"', "dt = 0.00054")
+    path = tmp_path / "vs" / "case.toml"
+    path.write_text(text.replace("[output]", "[output]\n" + extra))
+    case = load_case(path)
+    m = mesh.build(case)
+    folder = mesh.run_dir(case)
+    mesh.save(case, m, mesh.report(case, m), folder)
+    run.solve(case, folder)
+    steps = np.array(fld.frames(folder / "results"))
+    if count is not None:
+        assert len(steps) == count
+    else:
+        most = case.frames.count
+        assert most / 2 <= len(steps) <= most and len(set(np.diff(steps))) == 1
+    if first is not None:
+        assert steps[0] * 0.00054 == pytest.approx(first)
+    if gap:
+        assert np.diff(steps) * 0.00054 == pytest.approx(gap)
+
+
+def test_open_and_new_case(serve, tmp_path, monkeypatch):
+    from nsflow import case as casemod
+    monkeypatch.setattr(casemod, "CASES_DIR", tmp_path)
+    _, call = serve("vortex_street")
+    serve("l_cavity")
+    assert call("/api/cases")[1] == {"cases": ["l_cavity", "vortex_street"], "open": "vortex_street"}
+    assert call("/api/open", {"name": "l_cavity"})[0] == 200
+    assert call("/api/case")[1]["name"] == "l_cavity"
+    assert call("/api/new", {"name": "mine"})[0] == 200
+    assert call("/api/case")[1]["name"] == "mine"
+    assert call("/api/source")[1]["text"] == (tmp_path / "l_cavity" / "case.toml").read_text()
+    for bad in ("mine", "../x", "", None, "a b"):
+        assert call("/api/new", {"name": bad})[0] == 422
+    for bad in ("nope", "../l_cavity", None):
+        assert call("/api/open", {"name": bad})[0] == 422

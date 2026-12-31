@@ -22,3 +22,7 @@ runs/
 
 # Local editor settings
 .vscode/
+
+# Browser version, made by web/build.py
+web/dist/
+web/check-*.png

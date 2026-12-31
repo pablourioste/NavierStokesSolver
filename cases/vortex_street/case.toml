@@ -1,0 +1,48 @@
+# Vortex street behind a square cylinder at Re = 100: a flow that never gets
+# steady. The cylinder sits off the axis so that shedding starts soon.
+[domain]
+size = [3.0, 1.0]
+
+[[solid]]
+name = "cylinder"
+min = [0.6, 0.45]
+max = [0.725, 0.575]
+
+[[boundary]]
+name = "inlet"
+side = "west"
+type = "inlet"
+velocity = [1.0, 0.0]
+
+[[boundary]]
+name = "outlet"
+side = "east"
+type = "outlet"
+
+[[boundary]]
+name = "top"
+side = "north"
+type = "symmetry"
+
+[[boundary]]
+name = "bottom"
+side = "south"
+type = "symmetry"
+
+[physics]
+Re = 100                       # based on the side of the cylinder
+length = 0.125
+velocity = 1.0
+
+[mesh]
+mode = "auto"
+level = "coarse"
+h_wall = 0.0045                # three cells across the layer on the cylinder
+h_max = 0.04                   # keeps the wake resolved
+
+[time]
+dt = "auto"
+t_end = 15.0
+
+[output]
+monitors = ["forces:cylinder", "strouhal"]

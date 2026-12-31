@@ -96,6 +96,9 @@ CaseSetup load_case(const std::string& run_dir) {
     c.pressure_solver = run.at("pressure_solver");
     c.pressure_iteration_cap = run.at("pressure_iteration_cap");
     c.monitors = run.at("monitors").get<std::vector<std::string>>();
+    c.max_frames = run.value("max_frames", 0);
+    c.frame_interval = run.value("frame_interval", 0.0);
+    c.frame_start = run.value("frame_start", 0.0);
     if (!(c.dt > 0) || !(c.nu > 0) || c.max_steps < 1)
         throw std::runtime_error("run.json: dt, nu and max_steps must be positive");
     if (c.pressure_solver != "mic" && c.pressure_solver != "cg" && c.pressure_solver != "pcg")

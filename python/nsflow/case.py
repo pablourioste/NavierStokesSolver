@@ -109,6 +109,14 @@ class Time:
 
 
 @dataclass
+class Frames:
+    """Fields saved along the run, to see how the flow evolves."""
+    count: int = 100                      # at most, spread over the run; 0 saves none
+    interval: float | None = None         # or one every this much time
+    start: float = 0.0
+
+
+@dataclass
 class Case:
     name: str
     path: Path
@@ -120,6 +128,7 @@ class Case:
     mesh: MeshSettings
     time: Time
     monitors: list[str]
+    frames: Frames = field(default_factory=Frames)
 
     def mesh_hash(self) -> str:
         """Fingerprint of everything the mesh depends on."""
@@ -282,6 +291,22 @@ def _physics(table, problems) -> Physics:
     return p
 
 
+def all_cases() -> list[str]:
+    return sorted(d.parent.name for d in CASES_DIR.glob("*/case.toml"))
+
+
+def create_case(name: str, template: Path) -> Path:
+    """Copy a case file to cases/<name>/."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        raise CaseError("use only letters, digits, '-' and '_' in the case name")
+    folder = CASES_DIR / name
+    if folder.exists():
+        raise CaseError(f"{folder} already exists")
+    folder.mkdir(parents=True)
+    (folder / "case.toml").write_bytes(template.read_bytes())
+    return folder / "case.toml"
+
+
 def find_case(ref: str) -> Path:
     """Accept a name in cases/, a case directory or a path to a .toml file."""
     for p in (Path(ref), CASES_DIR / ref):
@@ -289,7 +314,7 @@ def find_case(ref: str) -> Path:
             return p.resolve()
         if (p / "case.toml").is_file():
             return (p / "case.toml").resolve()
-    known = sorted(d.parent.name for d in CASES_DIR.glob("*/case.toml"))
+    known = all_cases()
     raise CaseError(f"case '{ref}' not found. Available: {', '.join(known) or 'none'}")
 
 
@@ -358,11 +383,17 @@ def parse_case(data: dict, path: Path) -> Case:
 
     o = _Reader(top.raw("output", {}), "[output]", problems)
     monitors = o.items("monitors")
+    count = o.integer("frames", 100, minimum=0)
+    frames = Frames(count, o.num("frame_interval", positive=True), o.num("frame_start", 0.0))
+    if frames.start < 0:
+        o.bad("'frame_start' must be >= 0")
+    if frames.interval and "frames" in o.t:
+        o.bad("give 'frames' or 'frame_interval', not both")
     o.finish()
     top.finish()
 
     case = Case(path.parent.name if path.name == "case.toml" else path.stem, path, size,
-                depth, solids, boundaries, physics, settings, time, monitors)
+                depth, solids, boundaries, physics, settings, time, monitors, frames)
     names = {s.name for s in solids}
     for m in monitors:
         kind, _, target = str(m).partition(":")

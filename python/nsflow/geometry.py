@@ -9,7 +9,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import ndimage
+
+
+def _regions(fluid) -> int:
+    """Number of parts of the fluid that do not touch through a side."""
+    left = {tuple(k) for k in np.argwhere(fluid)}
+    n = 0
+    while left:
+        n += 1
+        todo = [left.pop()]
+        while todo:
+            i, j = todo.pop()
+            for k in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if k in left:
+                    left.remove(k)
+                    todo.append(k)
+    return n
 
 
 @dataclass
@@ -161,7 +176,7 @@ def check(case) -> list[str]:
     if bad:
         return bad
 
-    regions, n = ndimage.label(m == 0)
+    n = _regions(m == 0)
     if n > 1:
         bad.append(f"the solids split the fluid into {n} regions that do not connect")
         return bad

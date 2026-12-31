@@ -16,7 +16,7 @@ and advances the flow; it knows no case by name.
 |---|---|
 | [app/main.cpp](../../src/app/main.cpp) | `nssolve RUN_DIR OUT_DIR`: load, run, write; Ctrl+C stops and still writes |
 | [core/CaseSetup.cpp](../../src/core/CaseSetup.cpp) | `load_case`: reads and checks `mesh.json` and `run.json`, builds the grids and boundary faces |
-| [core/Simulation.cpp](../../src/core/Simulation.cpp) | the time loop, the stop test, fields and `summary.json` |
+| [core/Simulation.cpp](../../src/core/Simulation.cpp) | the time loop, the stop test, saved frames, fields and `summary.json` |
 | [core/MomentumSolver.cpp](../../src/core/MomentumSolver.cpp) | predictor (AB2, central or upwind convection), velocity boundary conditions |
 | [core/PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp) | pressure matrix, right-hand side, projection |
 | [core/EnergySolver.cpp](../../src/core/EnergySolver.cpp) | temperature transport |
@@ -43,11 +43,24 @@ and advances the flow; it knows no case by name.
 | [quality.py](../../python/nsflow/quality.py) | the mesh report |
 | [mesh.py](../../python/nsflow/mesh.py) | builds and saves `mesh.json` |
 | [run.py](../../python/nsflow/run.py) | writes `run.json`, starts `nssolve`, estimates times |
-| [post.py](../../python/nsflow/post.py) | figures of a run |
+| [post.py](../../python/nsflow/post.py) | figures of a run, and `ns animate` |
+| [fields.py](../../python/nsflow/fields.py), [staggered.py](../../python/nsflow/staggered.py) | read results: speed, vorticity, stream function, forces, frames |
 | [study.py](../../python/nsflow/study.py) | three grids, observed order, GCI |
-| [viewer/](../../python/nsflow/viewer/) | `ns view`: local server, page, background runs (`job.py`), results for the page (`results.py`) |
+| [viewer/](../../python/nsflow/viewer/) | `ns view`: what it can do (`app.py`), edits of `case.toml` (`edits.py`), background runs (`job.py`), results for the page (`results.py`), local server (`server.py`) and page |
 
-## 3. The rest
+## 3. Browser version — `web/`
+
+`web/build.py` puts it in `web/dist/`; the *Online version* workflow tests it and
+publishes it. The page and the Python code are those of `ns view`.
+
+| File | Role |
+|---|---|
+| [page.js](../../web/page.js) | sends the page's requests to a worker instead of a server |
+| [python_worker.js](../../web/python_worker.js), [browser.py](../../web/browser.py) | `nsflow` on Pyodide |
+| [solver_worker.js](../../web/solver_worker.js), [solver.cpp](../../web/solver.cpp) | the C++ core as WebAssembly, run in slices of 0.25 s |
+| [check.py](../../web/check.py) | tries it in a real browser and compares it with `nssolve` |
+
+## 4. The rest
 
 | Path | Role |
 |---|---|

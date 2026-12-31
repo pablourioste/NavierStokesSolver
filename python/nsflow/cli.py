@@ -1,16 +1,15 @@
-"""Command line: ns build | new | check | mesh | view | solve | post | run | study."""
+"""Command line: ns build | new | check | mesh | view | solve | post | run | animate | study."""
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import os
-import re
 import subprocess
 import sys
 
 from . import mesh as meshmod
 from . import run as runmod
-from .case import CASES_DIR, LEVELS, ROOT, CaseError, load_case
+from .case import LEVELS, ROOT, CaseError, create_case, load_case
 
 MARK = {"ok": "  ok     ", "warning": "  WARNING", "error": "  ERROR  "}
 
@@ -42,15 +41,8 @@ def cmd_build(a):
 
 
 def cmd_new(a):
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", a.name):
-        raise CaseError("use only letters, digits, '-' and '_' in the case name")
-    src = load_case(a.template).path
-    dst = CASES_DIR / a.name
-    if dst.exists():
-        raise CaseError(f"{dst} already exists")
-    dst.mkdir(parents=True)
-    (dst / "case.toml").write_bytes(src.read_bytes())
-    print(f"Created {(dst / 'case.toml').relative_to(ROOT)} from '{a.template}'. "
+    dst = create_case(a.name, load_case(a.template).path)
+    print(f"Created {dst.relative_to(ROOT)} from '{a.template}'. "
           f"Edit it, then: ns run {a.name}")
 
 
@@ -129,6 +121,15 @@ def cmd_run(a):
     cmd_post(a)
 
 
+def cmd_animate(a):
+    from . import post
+    results = meshmod.run_dir(load(a)) / "results"
+    if not results.exists():
+        raise CaseError(f"no results in {results}; run: ns solve {a.case}")
+    n, path = post.animate(results, a.field, a.start, a.end, a.fps, a.width, a.out)
+    print(f"{n} frames in {path}")
+
+
 def cmd_study(a):
     from . import study
     c = load(a)
@@ -192,14 +193,24 @@ def main(argv=None) -> int:
         if name == "run":
             p.add_argument("--ignore-quality", action="store_true",
                            help="solve even if the mesh report has errors")
+    p = sub.add_parser("animate", help="make a GIF of the saved frames")
+    p.add_argument("case")
+    p.add_argument("--level", choices=LEVELS)
+    p.add_argument("--field", default="vorticity", help="speed, pressure, vorticity or temperature")
+    p.add_argument("--from", dest="start", type=float, default=0.0, metavar="T", help="first time")
+    p.add_argument("--to", dest="end", type=float, default=float("inf"), metavar="T", help="last time")
+    p.add_argument("--fps", type=float, default=15)
+    p.add_argument("--width", type=int, default=1000, help="in pixels")
+    p.add_argument("--out", help="default: animation_<field>.gif in the results folder")
+    p.set_defaults(f=cmd_animate)
     p = sub.add_parser("study", help="solve on three grids; estimate order and uncertainty")
     p.add_argument("case")
     p.add_argument("--level", choices=LEVELS, help="grid in the middle of the study")
     p.add_argument("--force", action="store_true", help="replace an existing study")
     p.add_argument("--estimate", action="store_true", help="only estimate how long it takes")
     p.set_defaults(f=cmd_study)
-    p = sub.add_parser("view", help="open the local mesh viewer")
-    p.add_argument("case")
+    p = sub.add_parser("view", help="draw, mesh, run and see a case in the browser")
+    p.add_argument("case", nargs="?", default="vortex_street")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(f=cmd_view)

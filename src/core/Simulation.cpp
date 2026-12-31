@@ -1,12 +1,8 @@
 #include "core/Simulation.hpp"
 #include "Buoyancy.hpp"
-#include "EnergySolver.hpp"
-#include "MomentumSolver.hpp"
-#include "PressurePoissonSystem.hpp"
 #include "nlohmann/json.hpp"
 #include "operators/DivergenceOperator.hpp"
 #include "operators/LaplaceOperator.hpp"
-#include "linear/MicPcg.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -27,7 +23,10 @@ static bool all_finite(const Vector& a) {
 }
 
 Simulation::Simulation(const CaseSetup& setup, std::string out_dir)
-    : c_(setup), out_dir_(std::move(out_dir)) {
+    : c_(setup), out_dir_(std::move(out_dir)),
+      poisson_(c_.pMesh, c_.uMesh, c_.vMesh),
+      momentum_(c_.pMesh, c_.uMesh, c_.vMesh, c_.nu),
+      energy_(c_.pMesh, c_.uMesh, c_.vMesh, c_.alpha, ConvectionScheme::UPWIND) {
     std::filesystem::create_directories(out_dir_ + "/fields");
     std::filesystem::create_directories(out_dir_ + "/data");
     s_.u.assign(c_.uMesh.num_active_nodes, 0.0);
@@ -39,71 +38,80 @@ Simulation::Simulation(const CaseSetup& setup, std::string out_dir)
         if (!std::isnan(T)) s_.T[k] = T;
     }
     monitors_ = make_monitors(c_, out_dir_ + "/data");
-}
 
-Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
-    PressurePoissonSystem poisson(c_.pMesh, c_.uMesh, c_.vMesh);
-    auto triplets = poisson.assembleMatrix();
+    auto triplets = poisson_.assembleMatrix();
     if (!c_.has_outlet) {   // all-Neumann pressure: fix its level in one fluid cell
         Vector unused(c_.pMesh.num_active_nodes, 0.0);
         LaplaceOperator(c_.pMesh).pinReference(triplets, unused, c_.first_fluid_cell);
     }
-    const CSRMatrix A = CSRMatrix::fromTriplets(c_.pMesh.num_active_nodes, triplets);
+    A_ = CSRMatrix::fromTriplets(c_.pMesh.num_active_nodes, triplets);
     // "cg" and "pcg" are the solvers of the original code, kept so that its
     // results can be reproduced exactly.
-    std::unique_ptr<MicPcg> mic;
-    if (c_.pressure_solver == "mic") mic = std::make_unique<MicPcg>(A);
-    const bool use_pcg = c_.pressure_solver == "pcg";
-    PCG pcg; CG cg;
-    pcg.quiet = cg.quiet = true;
-    pcg.iteration_cap = cg.iteration_cap = c_.pressure_iteration_cap;
+    if (c_.pressure_solver == "mic") mic_ = std::make_unique<MicPcg>(A_);
+    use_pcg_ = c_.pressure_solver == "pcg";
+    pcg_.quiet = cg_.quiet = true;
+    pcg_.iteration_cap = cg_.iteration_cap = c_.pressure_iteration_cap;
 
-    MomentumSolver momentum(c_.pMesh, c_.uMesh, c_.vMesh, c_.nu);
-    EnergySolver energy(c_.pMesh, c_.uMesh, c_.vMesh, c_.alpha, ConvectionScheme::UPWIND);
-    momentum.applyBoundaryConditions(s_.u, s_.v);
+    momentum_.applyBoundaryConditions(s_.u, s_.v);
+    if (c_.max_frames > 0) {
+        std::filesystem::create_directories(out_dir_ + "/frames");
+        frame_first_ = std::lround(c_.frame_start / c_.dt);
+        if (c_.frame_interval > 0.0) frame_every_ = std::max(1L, std::lround(c_.frame_interval / c_.dt));
+        if (frame_first_ == 0) save_frame();
+    }
+}
 
+bool Simulation::finite() const {
+    return all_finite(s_.u) && all_finite(s_.v) && all_finite(s_.p) && all_finite(s_.T);
+}
+
+void Simulation::step() {
+    momentum_.advance(s_.u, s_.v, c_.dt);
+    // u* on solid faces must be reset before the pressure solve: it would
+    // enter the divergence as a flux the projection cannot remove.
+    // The same holds for the buoyancy added next to a solid.
+    if (c_.energy && c_.buoyancy != 0.0)
+        addBuoyancy(s_.T, s_.v, c_.dt, c_.buoyancy, 1.0, c_.pMesh, c_.vMesh, c_.T_reference);
+    momentum_.applyBoundaryConditions(s_.u, s_.v);
+
+    poisson_.setVelocityFields(s_.u, s_.v);
+    Vector b = poisson_.computeRHS(c_.dt, c_.rho);
+    if (!c_.has_outlet) b[c_.first_fluid_cell] = 0.0;
+    // The pressure solver would iterate to its cap on a NaN, step after step.
+    if (!all_finite(b)) { diverged_ = true; return; }
+    s_.p = mic_ ? mic_->solve(b, s_.p)
+         : use_pcg_ ? pcg_.solve(A_, b, s_.p) : cg_.solve(A_, b, s_.p);
+    poisson_.projectVelocity(s_.p, c_.dt, c_.rho, s_.u, s_.v);
+    momentum_.applyBoundaryConditions(s_.u, s_.v, true);
+
+    if (c_.energy) energy_.advance(s_.T, s_.u, s_.v, c_.dt);
+}
+
+Simulation::Status Simulation::run(const std::atomic<bool>& stop, double budget) {
     Status status = Status::Finished;
     const auto start = Clock::now();
+    const double before = seconds_;
     auto last_print = start;
-    double first_half = 0.0;
     Vector u_old, v_old, T_old;
 
-    for (long step = 0; step < c_.max_steps; ++step) {
-        const bool check = step % 100 == 0 || step + 1 == c_.max_steps;
+    while (steps_ < c_.max_steps) {
+        const long n = steps_;
+        const bool check = n % 100 == 0 || n + 1 == c_.max_steps;
         if (check) { u_old = s_.u; v_old = s_.v; T_old = s_.T; }
 
-        momentum.advance(s_.u, s_.v, c_.dt);
-        // u* on solid faces must be reset before the pressure solve: it would
-        // enter the divergence as a flux the projection cannot remove.
-        // The same holds for the buoyancy added next to a solid.
-        if (c_.energy && c_.buoyancy != 0.0)
-            addBuoyancy(s_.T, s_.v, c_.dt, c_.buoyancy, 1.0, c_.pMesh, c_.vMesh,
-                        c_.T_reference);
-        momentum.applyBoundaryConditions(s_.u, s_.v);
-
-        poisson.setVelocityFields(s_.u, s_.v);
-        Vector b = poisson.computeRHS(c_.dt, c_.rho);
-        if (!c_.has_outlet) b[c_.first_fluid_cell] = 0.0;
-        // The pressure solver would iterate to its cap on a NaN, step after step.
-        if (!all_finite(b)) { status = Status::Diverged; break; }
-        s_.p = mic ? mic->solve(b, s_.p)
-             : use_pcg ? pcg.solve(A, b, s_.p) : cg.solve(A, b, s_.p);
-        poisson.projectVelocity(s_.p, c_.dt, c_.rho, s_.u, s_.v);
-        momentum.applyBoundaryConditions(s_.u, s_.v, true);
-
-        if (c_.energy) energy.advance(s_.T, s_.u, s_.v, c_.dt);
-
-        for (auto& m : monitors_) m->record(step, step * c_.dt, s_);
-        steps_ = step + 1;
-        if (steps_ == c_.max_steps / 2) first_half = since(start);
+        step();
+        if (diverged_) { status = Status::Diverged; break; }
+        for (auto& m : monitors_) m->record(n, n * c_.dt, s_);
+        ++steps_;
+        if (steps_ == c_.max_steps / 2) first_half_ = before + since(start);
 
         if (check) {
             double change = 0.0;
-            bool finite = true;
+            bool ok = true;
             auto compare = [&](const Vector& now, const Vector& old) {
                 for (std::size_t i = 0; i < now.size(); ++i) {
                     const double d = std::abs(now[i] - old[i]);
-                    finite = finite && std::isfinite(d);   // std::max would drop a NaN
+                    ok = ok && std::isfinite(d);   // std::max would drop a NaN
                     change = std::max(change, d);
                 }
             };
@@ -112,29 +120,61 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
             // The flow can be steady long before the temperature is.
             if (c_.energy) compare(s_.T, T_old);
             residual_ = change / c_.dt;
-            if (!finite) { status = Status::Diverged; break; }
-            if (step > 0 && residual_ < c_.steady_tol) { status = Status::Steady; break; }
+            if (!ok) { status = Status::Diverged; break; }
+            if (n > 0 && residual_ < c_.steady_tol) { status = Status::Steady; break; }
         }
-        if (since(last_print) > 2.0) {
+        if (c_.max_frames > 0 && steps_ >= frame_first_ && (steps_ - frame_first_) % frame_every_ == 0)
+            save_frame();
+        const bool pause = since(start) >= budget;
+        if (since(last_print) > 2.0 || (pause && steps_ < c_.max_steps)) {
             last_print = Clock::now();
-            const double left = since(start) / steps_ * (c_.max_steps - steps_);
+            const double left = (before + since(start)) / steps_ * (c_.max_steps - steps_);
             std::printf("step %ld of %ld  t = %.4g  change rate %.3g  at most %.0f s left\n",
                         steps_, c_.max_steps, steps_ * c_.dt, residual_, left);
             std::fflush(stdout);
         }
-        if (stop) {
-            const bool finite = all_finite(s_.u) && all_finite(s_.v) && all_finite(s_.p) && all_finite(s_.T);
-            status = finite ? Status::Interrupted : Status::Diverged;
-            break;
-        }
+        if (stop) { status = finite() ? Status::Interrupted : Status::Diverged; break; }
+        if (pause && steps_ < c_.max_steps) { status = Status::Running; break; }
     }
-    seconds_ = since(start);
+    seconds_ = before + since(start);
     // The first steps start from a cold pressure guess and cost more.
     const long half = c_.max_steps / 2;
-    seconds_per_step_ = (first_half > 0.0 && steps_ > half)
-        ? (seconds_ - first_half) / (steps_ - half) : seconds_ / steps_;
-    unconverged_ = pcg.unconverged + cg.unconverged + (mic ? mic->unconverged : 0);
+    if (steps_ > 0)
+        seconds_per_step_ = (first_half_ > 0.0 && steps_ > half)
+            ? (seconds_ - first_half_) / (steps_ - half) : seconds_ / steps_;
+    unconverged_ = pcg_.unconverged + cg_.unconverged + (mic_ ? mic_->unconverged : 0);
     return status;
+}
+
+// frames/<step>.f32: p, u, v and, with energy, T, row by row, as 32-bit floats.
+void Simulation::save_frame() {
+    const auto path = [&](long n) {
+        char name[32];
+        std::snprintf(name, sizeof name, "/frames/%09ld.f32", n);
+        return out_dir_ + name;
+    };
+    // Written under another name first: the viewer reads frames during the run.
+    const std::string tmp = out_dir_ + "/frames/writing";
+    std::ofstream o(tmp, std::ios::binary);
+    std::vector<float> f;
+    for (const Vector* a : { &s_.p, &s_.u, &s_.v, c_.energy ? &s_.T : nullptr }) {
+        if (!a) continue;
+        f.assign(a->begin(), a->end());
+        o.write(reinterpret_cast<const char*>(f.data()), std::streamsize(f.size() * sizeof(float)));
+    }
+    o.close();
+    if (!o) throw std::runtime_error("cannot write " + tmp);
+    std::filesystem::rename(tmp, path(steps_));
+    frames_.push_back(steps_);
+    if (c_.frame_interval > 0.0 || (int)frames_.size() <= c_.max_frames) return;
+    // Too many: keep every other one and save half as often from now on.
+    frame_every_ *= 2;
+    std::vector<long> kept;
+    for (long n : frames_) {
+        if ((n - frame_first_) % frame_every_ == 0) kept.push_back(n);
+        else std::filesystem::remove(path(n));
+    }
+    frames_ = std::move(kept);
 }
 
 double Simulation::max_divergence() const {

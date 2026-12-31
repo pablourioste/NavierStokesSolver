@@ -14,17 +14,19 @@ LINE = re.compile(r"step (\d+) of (\d+)  t = (\S+)  change rate (\S+)  at most (
 MAX_POINTS = 400
 
 
-class Job:
+class Progress:
+    """What the page is told about a run. Subclasses start and stop the solver."""
+
     def __init__(self):
         self._lock = threading.Lock()
-        self._thread = self._proc = None
+        self.folder = None              # of the last run
         self._stop = False
         # state: idle, running, done or failed
         self._now = {"id": 0, "state": "idle"}
         self._history = []
 
     def busy(self):
-        return self._thread is not None and self._thread.is_alive()
+        return self._now["state"] == "running"
 
     def status(self):
         with self._lock:
@@ -39,13 +41,42 @@ class Job:
         with self._lock:
             self._now.update(values)
 
-    def start(self, case, folder, settings):
-        self._stop, self._proc, self._history = False, None, []
+    def _begin(self, folder, settings):
+        self._stop, self._history = False, []
         self._began = time.monotonic()
+        self.folder = folder
         self._now = {"id": self._now["id"] + 1, "state": "running", "label": folder.name,
                      "step": 0, "steps": settings["max_steps"], "time": 0.0,
                      "rate": None, "steady_tol": settings["steady_tol"], "left": None,
                      "stopping": False, "problems": [], "figures": None}
+
+    def _read(self, line):
+        """Take in a line printed by the solver; False if it is not about progress."""
+        m = LINE.match(line)
+        if m:
+            step, steps, t, rate, left = m.groups()
+            self._set(step=int(step), steps=int(steps), time=float(t), rate=float(rate), left=float(left))
+            if float(rate) > 0:
+                with self._lock:
+                    self._history.append([float(t), float(rate)])
+        return bool(m)
+
+    def forget(self):
+        """Back to idle, for another case."""
+        self.folder, self._now = None, {"id": self._now["id"], "state": "idle"}
+
+
+class Job(Progress):
+    def __init__(self):
+        super().__init__()
+        self._thread = self._proc = None
+
+    def busy(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, case, folder, settings):
+        self._proc = None
+        self._begin(folder, settings)
         self._thread = threading.Thread(target=self._work, args=(case, folder, settings))
         self._thread.start()
 
@@ -69,14 +100,8 @@ class Job:
             self._proc = subprocess.Popen([runmod.SOLVER, folder, out], text=True,
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for line in self._proc.stdout:
-            if m := LINE.match(line):
-                if self._stop:       # it may have come before the solver could listen
-                    self._proc.send_signal(signal.SIGINT)
-                step, steps, t, rate, left = m.groups()
-                self._set(step=int(step), steps=int(steps), time=float(t), rate=float(rate), left=float(left))
-                if float(rate) > 0:
-                    with self._lock:
-                        self._history.append([float(t), float(rate)])
+            if self._read(line) and self._stop:   # it may have come before the solver could listen
+                self._proc.send_signal(signal.SIGINT)
         return [self._proc.wait()]
 
     def _work(self, case, folder, settings):

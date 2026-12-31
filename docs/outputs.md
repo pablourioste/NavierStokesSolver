@@ -9,12 +9,19 @@ runs/<case>/<level>/            level = coarse, medium, fine, or zones
 │   ├── case.toml, mesh.json, run.json    exact inputs of this result
 │   ├── summary.json                      status, steps, change rate, divergence, monitor values
 │   ├── fields/                           pressure, u_velocity, v_velocity, temperature (.vtk)
+│   ├── frames/                           <step>.f32, the fields along the run
 │   ├── data/                             forces_<solid>.csv, centerline_u.csv, centerline_v.csv
 │   └── figures/                          speed, pressure, vorticity, temperature, forces, profiles
 └── study/                                three grids of ns study
 ```
 
 `runs/` is ignored by git.
+
+A frame holds 32-bit little-endian floats, row by row from the south-west corner:
+pressure ($N \times M$), $u$ ($(N{+}1) \times M$), $v$ ($N \times (M{+}1)$) and,
+with energy, temperature ($N \times M$). Its time is the step times `dt` in
+`run.json`. `nsflow.fields.load_frame` reads one. `ns animate` adds
+`animation_<field>.gif`.
 
 ## Stored validation results
 

@@ -1,8 +1,6 @@
 """Figures for any case, drawn from the results folder alone."""
 from __future__ import annotations
 
-import csv
-import json
 import sys
 from pathlib import Path
 
@@ -13,44 +11,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
 
-from .case import CASES_DIR, ROOT
+from .case import ROOT, CaseError
+from .fields import centerlines, fields, forces, frames, load, load_frame, span
 
 sys.path.insert(0, str(ROOT / "plotters"))
 import nsplot  # noqa: E402  (shared figure style and staggered-grid operators)
-
-
-def _csv(path):
-    with open(path) as f:
-        rows = list(csv.reader(f))
-    data = np.array(rows[1:], float).reshape(-1, len(rows[0]))
-    return {name: data[:, k] for k, name in enumerate(rows[0])}
-
-
-def _side_speed(mesh, F, side):
-    """Tangential velocity at the grid nodes of a side.
-
-    Walls and inlets impose it; outlets and symmetry keep the value next to them.
-    """
-    vertical = side in ("west", "east")
-    f, t = (F.yf, 1) if vertical else (F.xf, 0)
-    inner = {"west": F.v[:, 0], "east": F.v[:, -1], "south": F.u[0], "north": F.u[-1]}[side]
-    face = np.zeros(len(f) - 1)                 # faces covered by solids stay at 0
-    for p in mesh["patches"]:
-        if p["side"] != side:
-            continue
-        k = slice(p["first"], p["last"])
-        if p["type"] in ("outlet", "symmetry"):
-            face[k] = np.nan
-        elif p["profile"] == "parabolic":
-            s = 0.5 * (f[:-1] + f[1:])[k]
-            face[k] = p["velocity"][t] * 4 * (s - p["lo"]) * (p["hi"] - s) / (p["hi"] - p["lo"]) ** 2
-        else:
-            face[k] = p["velocity"][t]
-    a, b = np.append(face[:1], face), np.append(face, face[-1:])
-    a, b = np.where(np.isnan(a), b, a), np.where(np.isnan(b), a, b)
-    node = 0.5 * (a + b)
-    node = np.where(np.isnan(node), inner, node)
-    return node[:, None] if vertical else node[None, :]
 
 
 def _field(f, F, mesh, out, psi):
@@ -71,82 +36,6 @@ def _field(f, F, mesh, out, psi):
     nsplot.plain_axes(ax)
     nsplot.colorbar(fig, im, ax, f["label"])
     nsplot.save(fig, str(out), f["name"])
-
-
-def _reference(case_name, Re):
-    """Ghia et al. columns for this Re, if the case ships them."""
-    path = CASES_DIR / case_name / "ghia_reference.txt"
-    if not path.exists() or Re not in (known := [100, 400, 1000, 3200, 5000, 7500, 10000]):
-        return None
-    tables, now = {}, None
-    for line in path.read_text().splitlines():
-        if line.startswith("TABLE"):
-            now = tables.setdefault(line.strip(), [])
-        elif line.strip() and not line.startswith("#"):
-            now.append([float(v) for v in line.split()])
-    k = 1 + known.index(Re)
-    return [np.array(tables[t])[:, [0, k]] for t in ("TABLE_I", "TABLE_II")]
-
-
-def load(results: Path):
-    """Inputs and staggered fields of a results folder: mesh, run, F."""
-    return (json.loads((results / "mesh.json").read_text()),
-            json.loads((results / "run.json").read_text()),
-            nsplot.load_staggered(str(results / "fields")))
-
-
-def fields(mesh, F):
-    """Stream function and the drawable fields: values, colours and limits."""
-    solid = np.concatenate([np.full(n, v) for v, n in mesh["cell_solid_rle"]])
-    solid = solid.reshape(mesh["ny"], mesh["nx"]) > 0
-
-    def field(name, label, values, cmap, symmetric=False, corners=False, streamlines=False):
-        if not corners:
-            values = np.where(solid, np.nan, values)
-        if symmetric:
-            # Corners of solids and lids are singular: scale to the bulk of the field.
-            top = float(np.nanpercentile(np.abs(values), 98)) or 1.0
-            limits = [-top, top]
-        else:
-            limits = [float(np.nanmin(values)), float(np.nanmax(values))]
-        return dict(name=name, label=label, values=values, cmap=cmap, limits=limits,
-                    corners=corners, streamlines=streamlines)
-
-    speed = field("speed", r"$|\mathbf{u}|$", np.hypot(F.u_centre(), F.v_centre()), "viridis", streamlines=True)
-    speed["limits"][0] = 0.0
-    w = nsplot.vorticity(F, *(_side_speed(mesh, F, s) for s in ("south", "north", "west", "east")))
-    out = [
-        speed,
-        field("pressure", "$p$", F.p - np.median(F.p[~solid]), nsplot.CMAP_DIVERGING, symmetric=True),
-        field("vorticity", r"$\omega_z$", w, nsplot.CMAP_DIVERGING, symmetric=True, corners=True)]
-    if F.T is not None:
-        out.append(field("temperature", r"$\theta$", F.T, nsplot.CMAP_THERMAL, streamlines=True))
-    return nsplot.stream_function(F), out
-
-
-def span(values):
-    """Vertical range of a force plot."""
-    # Leave the impulsive start out of the scale.
-    tail = values[len(values) // 10:]
-    # A span below 0.02 is round-off or a steady value, not a signal.
-    mid, half = 0.5 * (tail.max() + tail.min()), max(0.6 * np.ptp(tail), 0.01)
-    return float(mid - half), float(mid + half)
-
-
-def forces(results: Path):
-    """(solid, time, {"Cd": values, "Cl": values}) for every force record worth drawing."""
-    for path in sorted((results / "data").glob("forces_*.csv")):
-        d = _csv(path)
-        if len(d["time"]) >= 2:
-            yield path.stem.removeprefix("forces_"), d["time"], {k: d[k] for k in ("Cd", "Cl")}
-
-
-def centerlines(results: Path, mesh, run):
-    """Mid-plane profiles (y, u), (x, v) and Ghia's points for them, or None."""
-    if not (results / "data" / "centerline_u.csv").exists():
-        return None
-    u, v = _csv(results / "data" / "centerline_u.csv"), _csv(results / "data" / "centerline_v.csv")
-    return (u["y"], u["u"]), (v["x"], v["v"]), _reference(mesh["case"], run["Re"])
 
 
 def figures(results: Path) -> Path:
@@ -180,3 +69,47 @@ def figures(results: Path) -> Path:
         b.legend()
         nsplot.save(fig, str(out), "centerlines")
     return out
+
+
+def animate(results: Path, name, start, end, fps, width, out=None):
+    """GIF of a field over the saved frames: (number of frames, path)."""
+    from PIL import Image
+    if not 0 < fps <= 50 or not 100 <= width <= 4000:
+        raise CaseError("--fps must be between 0 and 50, and --width between 100 and 4000")
+    mesh, run, F = load(results)
+    steps = [n for n in frames(results) if start <= n * run["dt"] <= end]
+    if len(steps) < 2:
+        raise CaseError(f"there are {len(steps)} saved frames in that time; see 'frame_interval' in docs/outputs.md")
+    drawn = []
+    for n in steps:
+        found = [f for f in fields(mesh, load_frame(results, mesh, n))[1] if f["name"] == name]
+        if not found:
+            raise CaseError(f"there is no field '{name}'")
+        drawn += found
+    lo, hi = min(f["limits"][0] for f in drawn), max(f["limits"][1] for f in drawn)
+
+    lx, ly = F.xf[-1], F.yf[-1]
+    fig = plt.figure(figsize=(width / 100, width / 100 * ly / lx), dpi=100)
+    ax = fig.add_axes([0, 0, 1, 1])
+    im = ax.pcolormesh(F.xf, F.yf, drawn[0]["values"], cmap=drawn[0]["cmap"], vmin=lo, vmax=hi,
+                       shading="gouraud" if drawn[0]["corners"] else "flat")
+    for s in mesh["solids"]:
+        ax.add_patch(Rectangle(s["min"], s["max"][0] - s["min"][0], s["max"][1] - s["min"][1],
+                               facecolor="#333333", zorder=3))
+    ax.set(xlim=(0, lx), ylim=(0, ly))
+    ax.axis("off")
+    images = []
+    for f in drawn:
+        im.set_array(f["values"] if not f["corners"] else f["values"].ravel())
+        fig.canvas.draw()
+        images.append(Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[..., :3]))
+    plt.close(fig)
+    # One palette for every frame: smooth colours, no flicker, small file.
+    palette = images[-1].quantize(128, method=Image.Quantize.MEDIANCUT)
+    images = [i.quantize(palette=palette, dither=Image.Dither.NONE) for i in images]
+    path = Path(out) if out else results / f"animation_{name}.gif"
+    try:
+        images[0].save(path, save_all=True, append_images=images[1:], duration=round(1000 / fps), loop=0)
+    except (OSError, ValueError) as e:
+        raise CaseError(f"cannot write {path}: {e}") from None
+    return len(images), path

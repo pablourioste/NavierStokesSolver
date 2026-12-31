@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import math
 import shutil
@@ -18,6 +17,7 @@ from . import mesh as meshmod
 from .case import ROOT, CaseError
 
 SOLVER = ROOT / "build" / "nssolve"
+MAX_FRAMES = 1000
 
 
 def config(case, mesh) -> dict:
@@ -33,6 +33,9 @@ def config(case, mesh) -> dict:
         steps.append(math.ceil(t.t_end / dt * (1 - 1e-12)))
     if not steps:
         raise CaseError("[time]: give 't_end' or 'max_steps'")
+    f = case.frames
+    if f.interval and (min(steps) * dt - f.start) / f.interval > MAX_FRAMES:
+        raise CaseError(f"[output]: 'frame_interval' would save more than {MAX_FRAMES} frames")
     # Fluid starts, and has no buoyancy, at the temperature it enters with.
     inlet = next((b.temperature for b in case.boundaries if b.type == "inlet"), None)
     return {
@@ -45,7 +48,9 @@ def config(case, mesh) -> dict:
         "original_scheme": False,       # True only to reproduce the original code
         "dt": dt, "max_steps": min(steps), "steady_tol": t.steady_tol,
         "pressure_solver": "mic", "pressure_iteration_cap": 0,
-        "monitors": case.monitors}
+        "monitors": case.monitors,
+        "max_frames": MAX_FRAMES if f.interval else f.count,
+        "frame_interval": f.interval or 0.0, "frame_start": f.start}
 
 
 def require_solver():
@@ -97,6 +102,7 @@ def solve(case, folder: Path, force=False) -> dict:
 @contextlib.contextmanager
 def _claim(folder: Path):
     """Keep two runs, from any terminal or viewer, out of the same folder."""
+    import fcntl                      # missing in the browser version
     with open(folder / ".lock", "w") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -117,34 +123,41 @@ def solve_all(case, jobs, launch=None) -> list[dict]:
 
 
 def _solve_all(case, jobs, launch):
-    partials = []
-    for folder, settings in jobs:
-        partial = folder / "results.partial"
-        meshmod.write_text(folder / "run.json", json.dumps(settings, indent=1))
-        shutil.rmtree(partial, ignore_errors=True)
-        partial.mkdir()
-        # The results keep the exact inputs they came from.
-        for name in ("mesh.json", "run.json"):
-            shutil.copyfile(folder / name, partial / name)
-        shutil.copyfile(case.path, partial / "case.toml")
-        partials.append(partial)
+    partials = [prepare(case, folder, settings) for folder, settings in jobs]
     problems = []
     for code, partial, (_, settings) in zip(launch([(p, p) for p in partials]), partials, jobs):
-        if code == 3:
-            problems += [f"diverged with dt = {settings['dt']:g}; see {partial}",
-                         "try dt = \"auto\" or a smaller dt"]
-        elif code:
-            problems.append(f"the solver stopped with code {code}; partial output in {partial}")
+        problems += failure(code, partial, settings)
     if problems:
         raise CaseError(problems)
-    out = []
-    for partial, (folder, _) in zip(partials, jobs):
-        results = folder / "results"
-        if results.exists():
-            shutil.rmtree(results)
-        partial.rename(results)
-        out.append(json.loads((results / "summary.json").read_text()))
-    return out
+    return [finish(folder) for folder, _ in jobs]
+
+
+def prepare(case, folder: Path, settings) -> Path:
+    """New folder for a run, with the exact inputs it uses."""
+    partial = folder / "results.partial"
+    meshmod.write_text(folder / "run.json", json.dumps(settings, indent=1))
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir()
+    for name in ("mesh.json", "run.json"):
+        shutil.copyfile(folder / name, partial / name)
+    shutil.copyfile(case.path, partial / "case.toml")
+    return partial
+
+
+def failure(code, partial, settings) -> list[str]:
+    if code == 3:
+        return [f"diverged with dt = {settings['dt']:g}; see {partial}",
+                "try dt = \"auto\" or a smaller dt"]
+    return [f"the solver stopped with code {code}; partial output in {partial}"] if code else []
+
+
+def finish(folder: Path) -> dict:
+    """Put a completed run in the place of the old results."""
+    results = folder / "results"
+    if results.exists():
+        shutil.rmtree(results)
+    (folder / "results.partial").rename(results)
+    return json.loads((results / "summary.json").read_text())
 
 
 def time_run(mesh, settings) -> float:
@@ -153,7 +166,7 @@ def time_run(mesh, settings) -> float:
         tmp = Path(tmp)
         (tmp / "mesh.json").write_text(json.dumps(mesh))
         short = {**settings, "max_steps": min(settings["max_steps"], 60), "steady_tol": 0.0,
-                 "monitors": []}
+                 "monitors": [], "max_frames": 0}
         (tmp / "run.json").write_text(json.dumps(short))
         if code := _launch([(tmp, tmp / "out")], quiet=True)[0]:
             raise CaseError(f"the timing run failed with code {code}")

@@ -17,6 +17,10 @@ struct CaseSetup {
     long   max_steps = 0;
     double steady_tol = 0.0;
     std::string pressure_solver = "mic";
+    // Fields saved along the way. frame_interval 0 spreads at most max_frames
+    // evenly over however long the run lasts; max_frames 0 saves none.
+    int    max_frames = 0;
+    double frame_interval = 0.0, frame_start = 0.0;
     int pressure_iteration_cap = 0;   // cg and pcg only; 0: max(200, 5 sqrt(cells))
     std::vector<std::string> monitors;
 

@@ -6,23 +6,23 @@ on:
   pull_request:
 
 jobs:
-  build-and-verify:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Configure and build (all three executables)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m venv .venv && .venv/bin/pip install -r requirements.txt
+      - name: Build
+        run: ./ns build
+      - name: Tests (operators, meshes, boundary conditions, regression, viewer)
+        run: .venv/bin/python -m pytest -q -n 4 tests
+      - name: A new case from start to end
         run: |
-          cmake -S . -B build_cmake -DCMAKE_BUILD_TYPE=Release
-          cmake --build build_cmake -j"$(nproc)"
-
-      - name: Operator verification (Method of Manufactured Solutions)
-        run: |
-          ./build/operator_verify
-          python3 tools/check_operator_convergence.py output/verification/data/convergence.csv
-
-      - name: Smoke test, short lid-driven cavity run
-        run: |
-          bash tools/run_case.sh lid_driven_cavity 100 --set max_steps=300 \
-            --stretch N_cells_west=20 --stretch M_cells_west=20 --threads 1
-          test -s output/lid_driven_cavity/Re_100/data/run.log
+          ./ns new demo --template l_cavity
+          sed -i 's/^t_end.*/max_steps = 300/' cases/demo/case.toml
+          ./ns run demo --level coarse
+          test -s runs/demo/coarse/results/figures/speed.png

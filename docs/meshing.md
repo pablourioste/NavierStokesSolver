@@ -15,6 +15,7 @@ a mesh with a quality report, runs the solver on it and draws the results.
 ./ns solve my_case --level fine --estimate  # how long will it take?
 ./ns solve my_case --level fine
 ./ns post my_case --level fine
+./ns animate my_case --from 5               # GIF of the saved frames
 ./ns study my_case                          # how much does the grid matter?
 ```
 
@@ -40,6 +41,24 @@ $\max|\Delta u|/\Delta t$ (of the velocity, and of the temperature if solved) fa
 every fixed-temperature wall (`Nu_<boundary>`) and solid (`Nu_solid_<solid>`),
 positive when heat enters the fluid.
 
+## Flows that change in time
+
+The solver is time-accurate, so any case can be followed in time. While it runs it
+saves frames, the whole field at an instant. By default they are spread evenly
+over the run, at most 100. To choose them, in `[output]`:
+
+| Entry | Default | Meaning |
+|---|---|---|
+| `frames` | 100 | most frames to keep; 0 saves none |
+| `frame_interval` | none | time between frames, instead of `frames`; up to 1000 frames |
+| `frame_start` | 0 | time of the first frame |
+
+A periodic flow needs about 15 frames per period to look smooth: for shedding
+with $St = 0.16$, $D = 0.125$ and $U = 1$ the period is 0.78, so
+`frame_interval = 0.05` does. Set `steady_tol = 0` so the run does not stop early.
+
+`ns animate CASE --field vorticity --from T --to T` writes the frames as a GIF.
+
 ## Running and results in the viewer
 
 **Run** saves the case, meshes it and starts the solver. The Results view shows
@@ -53,9 +72,17 @@ A note says when the case has changed since they were computed. **Run again** as
 before replacing them.
 
 The map shows speed, pressure, vorticity or temperature with streamlines; move the
-pointer to read values. The panel lists the outcome and the monitor values, and
+pointer to read values. While a case runs the map shows its newest frame. Afterwards the
+bar under the map, or the space key, plays the saved frames, and a line marks the
+instant on the force plots. The panel lists the outcome and the monitor values, and
 plots forces and mid-plane profiles. A run from the viewer writes the same files
 as `ns run`, figures included.
+
+## Choosing the case and its physics
+
+The list at the top opens any case in `cases/`, and **New case** copies the open
+one. **Physics** and **Time** in the Mesh view set the numbers of `[physics]`,
+`[time]` and the frames; the mesh follows them.
 
 ## Drawing the geometry
 

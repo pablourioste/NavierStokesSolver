@@ -60,7 +60,7 @@ The solver integrates the 2D incompressible Navier–Stokes equations:
 ## 2. File layout
 
 Only the files used by the core algorithm are listed; the full tree is in the
-[README](../../README.md#repository-layout) and in [code_map.md](../reference/code_map.md).
+[README](../../README.md#documentation) and in [code_map.md](../reference/code_map.md).
 
 ```
 NavierStokesSolver/
