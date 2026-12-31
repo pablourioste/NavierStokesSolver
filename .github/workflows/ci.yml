@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [new_approach]
+  pull_request:
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure and build (all three executables)
+        run: |
+          cmake -S . -B build_cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_cmake -j"$(nproc)"
+
+      - name: Operator verification (Method of Manufactured Solutions)
+        run: |
+          ./build/operator_verify
+          python3 tools/check_operator_convergence.py output/verification/data/convergence.csv
+
+      - name: Smoke test, short lid-driven cavity run
+        run: |
+          bash tools/run_case.sh lid_driven_cavity 100 --set max_steps=300 \
+            --stretch N_cells_west=20 --stretch M_cells_west=20 --threads 1
+          test -s output/lid_driven_cavity/Re_100/data/run.log

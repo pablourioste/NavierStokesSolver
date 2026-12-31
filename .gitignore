@@ -19,3 +19,6 @@ output/logs/
 
 # Working folders of the ns command (mesh, settings and results per run)
 runs/
+
+# Local editor settings
+.vscode/
