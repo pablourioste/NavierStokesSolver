@@ -1,7 +1,7 @@
 #pragma once
 #include "core/CaseSetup.hpp"
 #include "nlohmann/json_fwd.hpp"
-#include "solver/sparse/solver_class_sparse.hpp"
+#include "linear/Solvers.hpp"
 #include <memory>
 #include <string>
 #include <vector>

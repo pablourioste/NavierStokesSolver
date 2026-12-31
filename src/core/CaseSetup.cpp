@@ -49,7 +49,6 @@ void apply_patch(GridData& g, const json& p, bool original_scheme) {
     for (int k = first; k < last; ++k) {
         BoundaryFace& f = (*side.velocity)[k];
         BoundaryFace& t = (*side.thermal)[k];
-        f.boco = p.at("name");
         if (type == "wall") {
             f.type  = tangential != 0.0 ? WALL_FIXED_VALUE : WALL_ADIABATIC;
             f.value = tangential;
@@ -108,34 +107,16 @@ CaseSetup load_case(const std::string& run_dir) {
     check_faces(y, mesh.at("ny"), "y_faces");
     c.depth = mesh.at("depth");
 
-    MeshConfig builder;
-    builder.W_depth = c.depth;
-    c.pMesh = MeshConfig::grid_from_faces(x, y, c.depth);
-    c.uMesh = builder.generate_u_mesh(c.pMesh);
-    c.vMesh = builder.generate_v_mesh(c.pMesh);
-    // Velocities live on the faces of the pressure cells. The original meshes
-    // place them at the centre of their own cell, which is off by a quarter of
-    // a cell at the walls and slightly off wherever the cell size changes.
-    if (!run.at("original_scheme").get<bool>()) {
-        const int n = c.uMesh.N_cells_x;
-        for (std::size_t k = 0; k < c.uMesh.cells.size(); ++k) c.uMesh.cells[k].x = x[k % n];
-        for (std::size_t k = 0; k < c.vMesh.cells.size(); ++k)
-            c.vMesh.cells[k].y = y[k / c.vMesh.N_cells_x];
-    }
+    const bool original = run.at("original_scheme");
+    c.pMesh = pressure_grid(x, y, c.depth);
+    c.uMesh = u_grid(c.pMesh, c.depth, original);
+    c.vMesh = v_grid(c.pMesh, c.depth, original);
     GridData& g = c.pMesh;
-    for (auto* side : { &g.bound_west, &g.bound_east, &g.bound_south, &g.bound_north })
-        for (BoundaryFace& f : *side) f.type = WALL_ADIABATIC;
-    g.bound_west_T = g.bound_west;   g.bound_east_T = g.bound_east;
-    g.bound_south_T = g.bound_south; g.bound_north_T = g.bound_north;
     for (const json& p : mesh.at("patches")) {
-        apply_patch(g, p, run.at("original_scheme"));
+        apply_patch(g, p, original);
         c.has_outlet = c.has_outlet || p.at("type") == "outlet";
         c.patches.push_back({ p.at("name"), p.at("side"), p.at("first"), p.at("last") });
     }
-
-    builder.build_connectivity(c.pMesh);
-    builder.build_connectivity(c.uMesh);
-    builder.build_connectivity(c.vMesh);
 
     g.solid_temperature.push_back(std::nan(""));   // index 0 is the fluid
     for (const json& s : mesh.at("solids")) {
@@ -152,7 +133,7 @@ CaseSetup load_case(const std::string& run_dir) {
         for (std::size_t e = k + n; k < e; ++k) { g.cells[k].solid_id = id; g.cells[k].is_solid = id > 0; }
     }
     if (k != g.cells.size()) throw std::runtime_error("mesh.json: incomplete solid mask");
-    if (!c.solids.empty()) MeshConfig::close_solid_interfaces(g);
+    if (!c.solids.empty()) close_solid_interfaces(g);
 
     while (c.first_fluid_cell < g.num_active_nodes && g.cells[c.first_fluid_cell].is_solid)
         ++c.first_fluid_cell;

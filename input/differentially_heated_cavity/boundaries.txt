@@ -1,9 +1,0 @@
-# =============================================================================
-# Velocity boundary conditions — Differentially Heated Cavity (DHC)
-# Closed cavity, no-slip on all four walls (no lid).
-# Format: BOCO_NAME  FACE  IDX_START  IDX_END  TYPE              VALUE
-# =============================================================================
-wall_north    NORTH   0       9999     WALL               0.0
-wall_south    SOUTH   0       9999     WALL               0.0
-wall_west     WEST    0       9999     WALL               0.0
-wall_east     EAST    0       9999     WALL               0.0

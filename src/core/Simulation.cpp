@@ -6,7 +6,7 @@
 #include "nlohmann/json.hpp"
 #include "operators/DivergenceOperator.hpp"
 #include "operators/LaplaceOperator.hpp"
-#include "solver/sparse/MicPcg.hpp"
+#include "linear/MicPcg.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>

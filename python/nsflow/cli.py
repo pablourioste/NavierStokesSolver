@@ -1,9 +1,11 @@
-"""Command line: ns new | check | mesh | view | solve | post | run | study."""
+"""Command line: ns build | new | check | mesh | view | solve | post | run | study."""
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import os
 import re
+import subprocess
 import sys
 
 from . import mesh as meshmod
@@ -26,6 +28,17 @@ def print_report(rep):
               "walls (refined rows and columns cross the whole domain)")
     if t["steps"]:
         print(f"  cost     up to {t['steps']} steps, {t['cell_steps']:.2g} cell updates")
+
+
+def cmd_build(a):
+    try:
+        for cmd in (["cmake", "-S", ROOT, "-B", ROOT / "build_cmake"],
+                    ["cmake", "--build", ROOT / "build_cmake", "-j", str(os.cpu_count() or 2)]):
+            subprocess.run(cmd, check=True)
+    except FileNotFoundError:
+        raise CaseError("cmake not found; install CMake 3.15 or later") from None
+    except subprocess.CalledProcessError:
+        raise CaseError("the build failed (see above)") from None
 
 
 def cmd_new(a):
@@ -152,6 +165,8 @@ def cmd_view(a):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ns", description="Geometry, mesh and solver workflow")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("build", help="compile the solver (needed once, and after changing src/)")
+    p.set_defaults(f=cmd_build)
     p = sub.add_parser("new", help="create a case from a template")
     p.add_argument("name")
     p.add_argument("--template", default="square_cylinder", metavar="CASE")

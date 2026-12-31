@@ -1,6 +1,6 @@
 #include "monitors/Monitor.hpp"
 #include "nlohmann/json.hpp"
-#include "postprocessing/ObstacleForces.hpp"
+#include "monitors/ObstacleForces.hpp"
 #include <map>
 #include <algorithm>
 #include <cmath>

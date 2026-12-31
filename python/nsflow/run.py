@@ -49,7 +49,7 @@ def config(case, mesh) -> dict:
 def _launch(jobs, quiet=False) -> list[int]:
     """Run the solver on (folder, out) pairs at the same time; only the last one prints."""
     if not SOLVER.exists():
-        raise CaseError(f"{SOLVER.relative_to(ROOT)} not found; build it first: bash run.sh build")
+        raise CaseError(f"{SOLVER.relative_to(ROOT)} not found; build it first: ./ns build")
     procs = [subprocess.Popen([SOLVER, folder, out],
                               stdout=subprocess.DEVNULL if quiet or k + 1 < len(jobs) else None)
              for k, (folder, out) in enumerate(jobs)]

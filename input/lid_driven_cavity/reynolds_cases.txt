@@ -1,3 +1,0 @@
-# Reynolds numbers to sweep (separated by spaces, commas or new lines)
-# Each value is a separate case started from rest; empty file -> 100..1000
-3200

@@ -1,5 +1,8 @@
 """Store a compact reference from solver output (VTK written with 17 digits).
 
+The stored references come from the original driver, kept in the git tag
+"original-driver".
+
 Usage: make_baseline.py RUN_DIR OUT.npz SCENARIO CASE_VALUE STEPS DT
 Keeps the grid faces, every 7th value of each field and its sum and maximum.
 """
