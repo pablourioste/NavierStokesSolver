@@ -46,15 +46,17 @@ def config(case, mesh) -> dict:
         "monitors": case.monitors}
 
 
-def _launch(folder: Path, out: Path, quiet=False) -> int:
+def _launch(jobs, quiet=False) -> list[int]:
+    """Run the solver on (folder, out) pairs at the same time; only the last one prints."""
     if not SOLVER.exists():
         raise CaseError(f"{SOLVER.relative_to(ROOT)} not found; build it first: bash run.sh build")
-    proc = subprocess.Popen([SOLVER, folder, out],
-                            stdout=subprocess.DEVNULL if quiet else None)
-    # Ctrl+C reaches the solver too: it stops, writes its results and we wait.
+    procs = [subprocess.Popen([SOLVER, folder, out],
+                              stdout=subprocess.DEVNULL if quiet or k + 1 < len(jobs) else None)
+             for k, (folder, out) in enumerate(jobs)]
+    # Ctrl+C reaches the solvers too: they stop, write their results and we wait.
     old = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        return proc.wait()
+        return [p.wait() for p in procs]
     finally:
         signal.signal(signal.SIGINT, old)
 
@@ -72,40 +74,58 @@ def load_mesh(case, folder: Path) -> dict:
 def solve(case, folder: Path, force=False) -> dict:
     """Run the solver. Finished results replace old ones only when complete."""
     mesh = load_mesh(case, folder)
-    results, partial = folder / "results", folder / "results.partial"
-    if results.exists() and not force:
-        raise CaseError(f"{results} already has results; add --force to replace them")
-    settings = config(case, mesh)
-    meshmod.write_text(folder / "run.json", json.dumps(settings, indent=1))
-    shutil.rmtree(partial, ignore_errors=True)
-    partial.mkdir()
-    # The results keep the exact inputs they came from.
-    for name in ("mesh.json", "run.json"):
-        shutil.copyfile(folder / name, partial / name)
-    shutil.copyfile(case.path, partial / "case.toml")
-    code = _launch(partial, partial)
-    if code == 3:
-        raise CaseError([f"diverged with dt = {settings['dt']:g}; see {partial}",
-                         "try dt = \"auto\" or a smaller dt"])
-    if code:
-        raise CaseError(f"the solver stopped with code {code}; partial output in {partial}")
-    if results.exists():
-        shutil.rmtree(results)
-    partial.rename(results)
-    return json.loads((results / "summary.json").read_text())
+    if (folder / "results").exists() and not force:
+        raise CaseError(f"{folder / 'results'} already has results; add --force to replace them")
+    return solve_all(case, [(folder, config(case, mesh))])[0]
+
+
+def solve_all(case, jobs) -> list[dict]:
+    """Run (folder, settings) pairs, each on the mesh.json of its folder."""
+    partials = []
+    for folder, settings in jobs:
+        partial = folder / "results.partial"
+        meshmod.write_text(folder / "run.json", json.dumps(settings, indent=1))
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir()
+        # The results keep the exact inputs they came from.
+        for name in ("mesh.json", "run.json"):
+            shutil.copyfile(folder / name, partial / name)
+        shutil.copyfile(case.path, partial / "case.toml")
+        partials.append(partial)
+    problems = []
+    for code, partial, (_, settings) in zip(_launch([(p, p) for p in partials]), partials, jobs):
+        if code == 3:
+            problems += [f"diverged with dt = {settings['dt']:g}; see {partial}",
+                         "try dt = \"auto\" or a smaller dt"]
+        elif code:
+            problems.append(f"the solver stopped with code {code}; partial output in {partial}")
+    if problems:
+        raise CaseError(problems)
+    out = []
+    for partial, (folder, _) in zip(partials, jobs):
+        results = folder / "results"
+        if results.exists():
+            shutil.rmtree(results)
+        partial.rename(results)
+        out.append(json.loads((results / "summary.json").read_text()))
+    return out
+
+
+def time_run(mesh, settings) -> float:
+    """Seconds for the whole run, extrapolated from a short one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "mesh.json").write_text(json.dumps(mesh))
+        short = {**settings, "max_steps": min(settings["max_steps"], 60), "steady_tol": 0.0,
+                 "monitors": []}
+        (tmp / "run.json").write_text(json.dumps(short))
+        if code := _launch([(tmp, tmp / "out")], quiet=True)[0]:
+            raise CaseError(f"the timing run failed with code {code}")
+        per_step = json.loads((tmp / "out" / "summary.json").read_text())["seconds_per_step"]
+    return per_step * settings["max_steps"]
 
 
 def estimate(case, folder: Path) -> dict:
-    """Time a short run and extrapolate to the whole one."""
-    mesh = load_mesh(case, folder)
-    settings = config(case, mesh)
-    total = settings["max_steps"]
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        shutil.copyfile(folder / "mesh.json", tmp / "mesh.json")
-        short = {**settings, "max_steps": min(total, 60), "steady_tol": 0.0, "monitors": []}
-        (tmp / "run.json").write_text(json.dumps(short))
-        if code := _launch(tmp, tmp / "out", quiet=True):
-            raise CaseError(f"the timing run failed with code {code}")
-        per_step = json.loads((tmp / "out" / "summary.json").read_text())["seconds_per_step"]
-    return {"seconds_per_step": per_step, "steps": total, "seconds": per_step * total}
+    settings = config(case, load_mesh(case, folder))
+    seconds, steps = time_run(load_mesh(case, folder), settings), settings["max_steps"]
+    return {"seconds_per_step": seconds / steps, "steps": steps, "seconds": seconds}

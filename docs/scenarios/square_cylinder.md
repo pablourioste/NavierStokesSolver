@@ -340,8 +340,6 @@ orientation only, with the unconfined values of Sohankar et al. (1998).
   help.
 - **Geometry:** one rectangular obstacle aligned with the grid; its bounds
   are snapped to the nearest cell faces.
-- **Stretched-grid accuracy:** the pressure Laplacian is first-order on
-  non-uniform grids.
 
 Next steps: (1) get the original Breuer et al. paper to compare
 $Re = 70$–$200$ quantitatively; (2) implement slip walls and run the

@@ -74,13 +74,11 @@ operators, each used by one or more solvers above:
   `output/verification/data/convergence.csv` into
   `output/verification/figures/convergence_rates.{pdf,png}`, expecting a
   slope of ≈2.0 (2nd order) in log-log error-vs-$h$ plots.
-- **Known limitation (stretched meshes):** on a **non-uniform** (stretched)
-  mesh, `LaplaceOperator`'s stencil `a_E = Se/(x[i+1]-x[i])` degrades to
-  **first-order** accuracy (measured rate ≈1.0 instead of ≈2.0 — see
-  [operators_verification.md](../reference/operators_verification.md), Suite 10). The fix (using `2/(h_e+h_w)` instead
-  of `1/dx`) is identified but not yet applied to the production stencil —
-  worth knowing before trusting convergence-order claims on highly stretched
-  production grids.
+- **Stretched meshes:** the truncation error of the Laplacian alone is
+  first order there (Suite 10 of
+  [operators_verification.md](../reference/operators_verification.md)), but the
+  computed flow keeps second order. The stencil must stay as it is: see
+  [mesh.md §4](mesh.md#4-mesh-stretching-refinement).
 
 ---
 

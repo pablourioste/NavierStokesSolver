@@ -837,8 +837,8 @@ the errors per suite and N.
 
 (*) Suite 10 exposes a **limitation of the current stencil**: on non-uniform
 meshes (`h_e ≠ h_w`), the cross term `φ'·(h_e−h_w)/dx_i = O(1/N)` reduces the
-accuracy to first order. The fix is to replace `1/dx_i` with `2/(h_e+h_w)` in
-the FVM coefficients.
+accuracy of the operator alone to first order. The computed flow keeps second
+order and the stencil must not change: see [../theory/mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement).
 
 ### Convergence-rate figure
 

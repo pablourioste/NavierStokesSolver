@@ -15,6 +15,7 @@ bash run.sh build                           # once, builds build/nssolve
 ./ns solve my_case --level fine --estimate  # how long will it take?
 ./ns solve my_case --level fine
 ./ns post my_case --level fine
+./ns study my_case                          # how much does the grid matter?
 ```
 
 `ns new` copies `square_cylinder`; use `--template` to start from another
@@ -129,6 +130,37 @@ report shows how many cells that costs.
 **These sizes are estimates, not proof of grid independence.** They were
 calibrated on the validated grids of this repository. Compare levels before
 trusting a result.
+
+## Grid study
+
+`ns study CASE` solves the case on three grids at the same time: its own one
+(`--level` picks it), one with 1.5 times fewer cells per direction and one with
+1.5 times more. All three stretch in the same way and run to the same time. The
+fine grid costs about five times the case itself; `--estimate` tells how long.
+
+For each quantity it prints the three values, the observed order, the value
+extrapolated to zero cell size and the GCI, the estimated relative uncertainty
+of the fine-grid value (Celik et al., *J. Fluids Eng.* 130, 078001, 2008, with a
+safety factor of 1.25). The kinetic energy is always compared. The rest follow
+the monitors: mid-plane extrema, Nusselt numbers, and forces. If a run is not
+steady, forces are averaged over its second half.
+
+- An order is given only if the values approach a limit. Otherwise the table
+  says so and shows the spread.
+- An observed order above 2 is treated as 2, so luck cannot reduce the GCI.
+- All grids must be steady, or cover enough shedding periods.
+
+Results go to `runs/<case>/<level>/study/`: `study.json`, a figure and the
+three runs.
+
+| Check | Study | Reference |
+|---|---|---|
+| Cavity $Re = 100$, $u_{min}$, $v_{max}$, $v_{min}$, extrapolated | −0.2141, 0.1796, −0.2539 | −0.2109, 0.1753, −0.2453 (Ghia et al., 129² grid) |
+| Heated cavity $Ra = 10^4$, mean $Nu$, extrapolated | 2.250, observed order 1.5 (upwind energy) | 2.243 (de Vahl Davis) |
+| Backward step, $x_r/h$ at $Re_H = 100$ and 200, `coarse` grid | 2.90 and 4.99 | 3.00 and 4.95 ([Katsoudas et al., 2025](https://arxiv.org/pdf/2507.16509), up to 2.3 % from their grid) |
+
+$Re_H$ uses the mean inlet velocity and the channel height, so it is 4/3 of the
+`Re` in `cases/backward_step`.
 
 ## Tests
 

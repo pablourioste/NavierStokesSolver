@@ -24,6 +24,11 @@ def build(case) -> dict:
             x, y = auto.generate(case, advisor.targets(case))
         except auto.MeshError as e:
             raise CaseError(f"mesh: {e}") from None
+    return assemble(case, x, y)
+
+
+def assemble(case, x, y) -> dict:
+    """Contents of mesh.json for the given grid lines."""
     m = geometry.mask(case, x, y)
     patches = []
     for o in geometry.openings(case):

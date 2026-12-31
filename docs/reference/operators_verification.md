@@ -454,9 +454,9 @@ centres. For a non-uniform mesh with `h_e ≠ h_w`, the x-Laplacian contribution
 The first-order term `φ'_P · (h_e−h_w)/dx_i` is O(1/N) because `h_e−h_w = f''(ξ)/N²`
 and `dx_i = f'(ξ)/N` (for a smooth mapping f).
 
-**Fix:** Replace `1/dx_i` by `2/(h_e+h_w)` in the stencil to recover 2nd-order accuracy
-on non-uniform meshes. Suite 10 therefore also serves as a regression guard: if the stencil
-is ever corrected, the rate should jump from ~1 to ~2.
+**Do not "fix" it** with `2/(h_e+h_w)`: the stencil is exactly D·G, which the projection
+needs, and the computed flow keeps second order. See
+[../theory/mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement).
 
 ---
 

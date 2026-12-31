@@ -43,6 +43,7 @@ run it, its outputs and its validation results, in that order.
 bash run.sh build
 ./ns view l_cavity     # draw rectangles, tune the mesh, save
 ./ns run l_cavity      # mesh, solve and draw the results
+./ns study l_cavity    # same on three grids: order and uncertainty
 ```
 
 See [docs/meshing.md](docs/meshing.md). The sections below describe the

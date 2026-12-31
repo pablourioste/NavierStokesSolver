@@ -136,14 +136,18 @@ done with a `sinh`-based mapping in
 > $h = 0.0056$ at the east wall and under the lid. Refining both walls of a
 > cavity would need a second zone (see §5).
 
-> **Known accuracy caveat:** `LaplaceOperator`'s current FVM stencil uses
-> `a_E = Se / (x[i+1] - x[i])`, which is only first-order accurate when the
-> mesh is non-uniform (stretched) — confirmed by the MMS convergence test
-> ("Suite 10" in [operators_verification.md](../reference/operators_verification.md)), which
-> measures rate ≈ 1.0 instead of the ≈ 2.0 achieved on uniform grids. The fix
-> (replacing `1/dx` with `2/(h_e+h_w)` in the stencil) is known but not yet
-> applied — see [solver.md §3](solver.md#3-pressurepoissonsystem-the-elliptic-constraint)
-> for the implication on production runs.
+> **Accuracy on stretched grids.** On its own, the `LaplaceOperator` stencil
+> `a_E = Se / (x[i+1] - x[i])` has a first-order truncation error on a
+> non-uniform mesh (rate ≈ 1.0 in "Suite 10" of
+> [operators_verification.md](../reference/operators_verification.md)). The computed
+> flow does not lose its order. A grid study of the lid-driven cavity at
+> $Re = 100$ with $\beta = 0.8$ (27², 40², 60² cells) gives observed orders of
+> 1.9 to 2.5 for the kinetic energy and the mid-plane extrema.
+>
+> **Do not replace the coefficient with `2/(h_e+h_w)`.** The present stencil is
+> exactly the discrete divergence of the discrete gradient. That identity is what
+> makes the projected velocity divergence-free; changing only the Laplacian
+> would break it.
 
 ---
 

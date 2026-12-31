@@ -239,8 +239,8 @@ From `output/lid_driven_cavity/validation_summary.csv` (120×120 grid):
 - **Shipped `ss_tol = 0.0`** makes every case run to `max_steps`; set it to
   `1e-5` (or use `tools/run_case.sh --set ss_tol=1e-5`) to stop at steady
   state.
-- **Stretched-grid accuracy.** The pressure Laplacian is first-order on
-  non-uniform grids ([../reference/operators_verification.md](../reference/operators_verification.md), Suite 10).
+- **Stretched-grid accuracy.** The flow keeps second order on the stretched
+  grid; see [../theory/mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement).
 - **Convection scheme** is fixed in the code (CDS); switching to upwind
   means editing the `MomentumSolver` construction in `main.cpp`.
 

@@ -1,4 +1,4 @@
-"""Command line: ns new | check | mesh | view | solve | post | run."""
+"""Command line: ns new | check | mesh | view | solve | post | run | study."""
 from __future__ import annotations
 
 import argparse
@@ -116,6 +116,34 @@ def cmd_run(a):
     cmd_post(a)
 
 
+def cmd_study(a):
+    from . import study
+    c = load(a)
+    folder = meshmod.run_dir(c) / "study"
+    out = study.study(c, folder, a.force, a.estimate)
+    if a.estimate:
+        print(f"{c.name}: at most about {duration(out['seconds'])} (three grids at the same time)")
+        return
+    print(f"{c.name}: grid study")
+    for g in out["grids"]:
+        print(f"  {g['name']:<7}{g['nx']} x {g['ny']} cells, dt = {g['dt']:.3g}, {g['status']} at "
+              f"t = {g['time']:.4g} in {duration(g['seconds'])}")
+    print(f"\n  {'quantity':<24}{'coarse':>11}{'base':>11}{'fine':>11}{'order':>7}{'h -> 0':>11}{'GCI':>8}")
+    for name, q in out["quantities"].items():
+        if q["verdict"] == "zero":
+            continue
+        print(f"  {name:<24}" + "".join(f"{v:>11.5g}" for v in q["values"]) + (
+            f"{q['order']:>7.2f}{q['extrapolated']:>11.5g}{q['gci']:>8.2%}" if q["verdict"] == "converging"
+            else f"  spread {q['spread']:.2%}; {study.NOTES[q['verdict']]}"))
+    print("\n  GCI: estimated uncertainty of the fine-grid value. It covers the grid only,\n"
+          "  not the choice of domain, model or boundary conditions.")
+    if c.time.steady_tol and any(g["status"] == "finished" for g in out["grids"]):
+        print("  WARNING  some grid did not reach steady_tol: raise t_end or max_steps")
+    if any(g["status"] == "interrupted" for g in out["grids"]):
+        print("  WARNING  the runs were interrupted: do not use these numbers")
+    print(f"  saved    {folder.relative_to(ROOT)}/")
+
+
 def cmd_view(a):
     from .viewer import server
     server.serve(a.case, a.port, not a.no_browser)
@@ -149,6 +177,12 @@ def main(argv=None) -> int:
         if name == "run":
             p.add_argument("--ignore-quality", action="store_true",
                            help="solve even if the mesh report has errors")
+    p = sub.add_parser("study", help="solve on three grids; estimate order and uncertainty")
+    p.add_argument("case")
+    p.add_argument("--level", choices=LEVELS, help="grid in the middle of the study")
+    p.add_argument("--force", action="store_true", help="replace an existing study")
+    p.add_argument("--estimate", action="store_true", help="only estimate how long it takes")
+    p.set_defaults(f=cmd_study)
     p = sub.add_parser("view", help="open the local mesh viewer")
     p.add_argument("case")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
