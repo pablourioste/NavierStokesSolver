@@ -10,6 +10,7 @@ Start here. Every question below points to the one page that answers it.
 | know what every input file and key does | [input_reference.md](input_reference.md) |
 | know what the solver and the plotters write | [outputs.md](outputs.md) |
 | see the equations solved in each scenario | [theory/equations.md](theory/equations.md) |
+| define a geometry, mesh it and view it (`ns`) | [meshing.md](meshing.md) |
 | understand the staggered grid, zones and stretching | [theory/mesh.md](theory/mesh.md) |
 | see every boundary condition and how it is implemented | [theory/boundary_conditions.md](theory/boundary_conditions.md) |
 | understand one time step, class by class | [theory/solver.md](theory/solver.md) |
