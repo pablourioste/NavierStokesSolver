@@ -45,7 +45,7 @@ and advances the flow; it knows no case by name.
 | [run.py](../../python/nsflow/run.py) | writes `run.json`, starts `nssolve`, estimates times |
 | [post.py](../../python/nsflow/post.py) | figures of a run |
 | [study.py](../../python/nsflow/study.py) | three grids, observed order, GCI |
-| [viewer/](../../python/nsflow/viewer/) | local server and page of `ns view` |
+| [viewer/](../../python/nsflow/viewer/) | `ns view`: local server, page, background runs (`job.py`), results for the page (`results.py`) |
 
 ## 3. The rest
 

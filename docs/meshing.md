@@ -8,7 +8,7 @@ a mesh with a quality report, runs the solver on it and draws the results.
 ./ns build                                  # once, compiles the solver
 ./ns new my_case                            # copy a case as a starting point
 ./ns check my_case                          # validate it without meshing
-./ns view my_case                           # see it, tune the mesh, save
+./ns view my_case                           # see it, tune the mesh, run it, see the results
 ./ns run my_case                            # mesh, solve and draw in one go
 
 ./ns mesh my_case --level fine              # or step by step
@@ -39,6 +39,23 @@ $\max|\Delta u|/\Delta t$ (of the velocity, and of the temperature if solved) fa
 `nusselt` gives the average $Nu = q\,L/(k\,\Delta T)$, with $\Delta T = 1$, for
 every fixed-temperature wall (`Nu_<boundary>`) and solid (`Nu_solid_<solid>`),
 positive when heat enters the fluid.
+
+## Running and results in the viewer
+
+**Run** saves the case, meshes it and starts the solver. The Results view shows
+the step, the change rate and the time left; **Stop** ends the run and keeps what
+it has. The run belongs to the viewer: closing the browser does not stop it, but
+Ctrl+C in the terminal does, and it also writes what it has.
+
+If the case already has results, the viewer opens on them and nothing is run.
+They come from `runs/<case>/<level>/results/`, so results of `ns run` appear too.
+A note says when the case has changed since they were computed. **Run again** asks
+before replacing them.
+
+The map shows speed, pressure, vorticity or temperature with streamlines; move the
+pointer to read values. The panel lists the outcome and the monitor values, and
+plots forces and mid-plane profiles. A run from the viewer writes the same files
+as `ns run`, figures included.
 
 ## Drawing the geometry
 

@@ -52,7 +52,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 ```bash
-./ns view l_cavity     # draw rectangles, set boundaries, tune the mesh
+./ns view l_cavity     # draw, set boundaries, mesh, run and see the results
 ./ns study l_cavity    # solve on three grids: order and uncertainty
 ```
 

@@ -21,6 +21,11 @@ static double since(Clock::time_point t) {
     return std::chrono::duration<double>(Clock::now() - t).count();
 }
 
+static bool all_finite(const Vector& a) {
+    for (double x : a) if (!std::isfinite(x)) return false;
+    return true;
+}
+
 Simulation::Simulation(const CaseSetup& setup, std::string out_dir)
     : c_(setup), out_dir_(std::move(out_dir)) {
     std::filesystem::create_directories(out_dir_ + "/fields");
@@ -79,6 +84,8 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
         poisson.setVelocityFields(s_.u, s_.v);
         Vector b = poisson.computeRHS(c_.dt, c_.rho);
         if (!c_.has_outlet) b[c_.first_fluid_cell] = 0.0;
+        // The pressure solver would iterate to its cap on a NaN, step after step.
+        if (!all_finite(b)) { status = Status::Diverged; break; }
         s_.p = mic ? mic->solve(b, s_.p)
              : use_pcg ? pcg.solve(A, b, s_.p) : cg.solve(A, b, s_.p);
         poisson.projectVelocity(s_.p, c_.dt, c_.rho, s_.u, s_.v);
@@ -115,7 +122,11 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
                         steps_, c_.max_steps, steps_ * c_.dt, residual_, left);
             std::fflush(stdout);
         }
-        if (stop) { status = Status::Interrupted; break; }
+        if (stop) {
+            const bool finite = all_finite(s_.u) && all_finite(s_.v) && all_finite(s_.p) && all_finite(s_.T);
+            status = finite ? Status::Interrupted : Status::Diverged;
+            break;
+        }
     }
     seconds_ = since(start);
     // The first steps start from a cold pressure guess and cost more.

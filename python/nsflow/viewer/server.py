@@ -1,4 +1,7 @@
-"""Local viewer: a standard-library web server bound to 127.0.0.1."""
+"""Local viewer: a standard-library web server bound to 127.0.0.1.
+
+It shows and edits a case, runs it and shows its results.
+"""
 from __future__ import annotations
 
 import json
@@ -9,13 +12,17 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
 from .. import mesh as meshmod
+from .. import run as runmod
 from ..case import ROOT, SIDES, CaseError, load_case, parse_case
 from ..geometry import axis_of
+from . import results as resmod
+from .job import Job
 
 PAGE = Path(__file__).with_name("index.html")
 EDITABLE = ("level", "growth", "cells_gap", "h_wall", "h_max")
@@ -150,12 +157,14 @@ def _payload(case):
         "physics": {"energy": case.physics.energy, "velocity": case.physics.velocity,
                     "Re": case.physics.Re},
         "settings": {"mode": s.mode, **{k: getattr(s, k) for k in EDITABLE}},
-        "mesh": m, "report": meshmod.report(case, m)}
+        "mesh": m, "report": meshmod.report(case, m),
+        "label": meshmod.default_label(case), "results": resmod.available(case)}
 
 
 class Handler(BaseHTTPRequestHandler):
     case_ref = ""
     lock = threading.Lock()
+    job = None          # one per server, see make_server
 
     def log_message(self, *args):
         pass
@@ -194,7 +203,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/case":
             return self._answer(lambda: _payload(load_case(self.case_ref)))
         if self.path == "/api/stamp":
-            return self._answer(lambda: {"stamp": Path(self.case_ref).stat().st_mtime_ns // 1000})
+            return self._answer(lambda: {"stamp": Path(self.case_ref).stat().st_mtime_ns // 1000,
+                                         "run": self.job.status()})
+        url = urlsplit(self.path)
+        if url.path == "/api/results":
+            label = parse_qs(url.query).get("label", [""])[0]
+            return self._answer(lambda: resmod.payload(load_case(self.case_ref), label))
         self._send(404, {"problems": ["not found"]})
 
     def do_POST(self):
@@ -217,6 +231,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._answer(lambda: _payload(self._edited(edits)[0]))
         if self.path == "/api/save":
             return self._answer(lambda: self._save(edits))
+        if self.path == "/api/run":
+            return self._answer(lambda: self._run(edits, body.get("replace") is True))
+        if self.path == "/api/stop":
+            self.job.stop()
+            return self._send(200, {"run": self.job.status()})
         self._send(404, {"problems": ["not found"]})
 
     def _edited(self, edits):
@@ -228,9 +247,24 @@ class Handler(BaseHTTPRequestHandler):
         apply_edits(doc, *edits)
         return parse_case(doc.unwrap(), path), tomlkit.dumps(doc)
 
-    def _save(self, edits):
+    def _run(self, edits, replace):
+        if self.job.busy():
+            raise CaseError("a run is already in progress")
+        case, _ = self._edited(edits)
+        if (meshmod.run_dir(case) / "results").exists() and not replace:
+            raise CaseError("this case already has results")
+        out = self._save(edits, run=True)
+        case = load_case(self.case_ref)
+        folder = meshmod.run_dir(case)
+        self.job.start(case, folder, runmod.config(case, out["mesh"]))
+        return {**out, "run": self.job.status()}
+
+    def _save(self, edits, run=False):
         case, text = self._edited(edits)
         out = _payload(case)                      # a case that cannot be meshed is never written
+        if run and out["report"]["status"] == "error":
+            raise CaseError(["The mesh has errors, so it was not run:"]
+                            + [i["text"] for i in out["report"]["items"] if i["status"] == "error"])
         if any(e is not None for e in edits):
             meshmod.write_text(case.path, text)
         folder = meshmod.run_dir(case)
@@ -241,8 +275,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(ref: str, port: int = 0) -> ThreadingHTTPServer:
     from ..case import find_case
-    handler = type("CaseHandler", (Handler,), {"case_ref": str(find_case(ref))})
-    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+    handler = type("CaseHandler", (Handler,), {"case_ref": str(find_case(ref)), "job": Job()})
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.job = handler.job
+    return server
 
 
 def _open_browser(url: str):
@@ -269,4 +305,8 @@ def serve(ref: str, port: int, browser: bool):
     except KeyboardInterrupt:
         print()
     finally:
+        if httpd.job.busy():
+            print("Stopping the run and writing what it has...", flush=True)
+            httpd.job.stop()
+            httpd.job.join()
         httpd.server_close()

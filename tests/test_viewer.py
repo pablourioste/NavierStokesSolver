@@ -1,17 +1,23 @@
 """Viewer server: preview, save and refusal of foreign requests."""
+import base64
 import http.client
 import json
+import re
 import shutil
 import threading
+import time
 
+import numpy as np
 import pytest
+import tomlkit
 
-from nsflow import mesh
-from nsflow.case import CASES_DIR, load_case
+from nsflow import mesh, post, run
+from nsflow.case import CASES_DIR, CaseError, load_case
 from nsflow.viewer import server
 
 CASES = sorted(p.parent.name for p in CASES_DIR.glob("*/case.toml"))
 SETTINGS = {"level": "coarse", "growth": 1.08, "cells_gap": 12, "h_wall": None, "h_max": None}
+needs_solver = pytest.mark.skipif(not run.SOLVER.exists(), reason="build the solver first")
 
 
 @pytest.fixture
@@ -41,6 +47,8 @@ def serve(tmp_path, monkeypatch):
         return path, call
     yield start
     for s in running:
+        s.job.stop()
+        s.job.join()
         s.shutdown()
         s.server_close()
 
@@ -180,3 +188,102 @@ def test_invalid_boundaries_are_not_saved(serve):
         status, body = call("/api/save", {"boundaries": bad})
         assert status == 422 and body["problems"], bad
     assert path.read_text() == before
+
+
+# ---- running and results ----------------------------------------------------
+def shorten(path, steps):
+    """The case with a fixed number of steps and no early stop."""
+    doc = tomlkit.parse(path.read_text())
+    doc["time"] = {"dt": 1e-3, "max_steps": steps, "steady_tol": 0.0}
+    path.write_text(tomlkit.dumps(doc))
+
+
+def wait(call, done, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        run = call("/api/stamp")[1]["run"]
+        if done(run):
+            return run
+        time.sleep(0.05)
+    raise AssertionError(f"timed out: {run}")
+
+
+def decode(s):
+    return np.frombuffer(base64.b64decode(s), "<f4")
+
+
+@needs_solver
+def test_run_and_results(serve, tmp_path):
+    path, call = serve("l_cavity")
+    shorten(path, 150)
+    assert call("/api/case")[1]["results"] == []
+    assert call("/api/results?label=coarse")[0] == 422
+    status, out = call("/api/run", {"settings": SETTINGS})
+    assert status == 200 and out["run"]["state"] == "running" and out["run"]["steps"] == 150
+    assert call("/api/run", {"replace": True})[0] == 422            # one at a time
+    assert wait(call, lambda r: not r["busy"])["state"] == "done"
+
+    case = load_case(path)
+    results = mesh.run_dir(case) / "results"
+    assert (results / "figures" / "speed.png").exists()
+    assert call("/api/case")[1]["results"] == [{"label": "coarse", "current": True}]
+    status, got = call("/api/results?label=coarse")
+    assert status == 200 and got["current"] and got["summary"]["steps"] == 150
+    m, _, F = post.load(results)
+    nx, ny = m["nx"], m["ny"]
+    fields = {f["name"]: decode(f["data"]) for f in got["fields"]}
+    assert len(fields["speed"]) == nx * ny and len(fields["vorticity"]) == (nx + 1) * (ny + 1)
+    k = nx * (ny - 1) + 3                                            # next to the lid
+    assert np.isclose(fields["speed"][k], np.hypot(F.u_centre(), F.v_centre()).flat[k])
+    assert np.isnan(fields["speed"]).sum() == nx * ny - call("/api/case")[1]["report"]["cells"]["fluid"]
+
+    # Existing results are only replaced on request, and are marked once the case changes.
+    status, body = call("/api/run", {})
+    assert status == 422 and "already has results" in body["problems"][0]
+    path.write_text(path.read_text().replace("max_steps = 150", "max_steps = 151"))
+    assert call("/api/case")[1]["results"] == [{"label": "coarse", "current": False}]
+
+
+@needs_solver
+def test_stop_keeps_results(serve):
+    path, call = serve("l_cavity")
+    shorten(path, 10_000_000)
+    assert call("/api/run", {"settings": SETTINGS})[0] == 200
+    assert wait(call, lambda r: r["step"] > 0)["left"] > 0
+    assert call("/api/stop", {})[1]["run"]["stopping"]
+    assert wait(call, lambda r: not r["busy"])["state"] == "done"
+    assert call("/api/results?label=coarse")[1]["summary"]["status"] == "interrupted"
+
+
+@needs_solver
+def test_failed_run_is_reported(serve, monkeypatch):
+    path, call = serve("l_cavity")
+    shorten(path, 5000)
+    real = server.runmod.config
+    monkeypatch.setattr(server.runmod, "config", lambda c, m: {**real(c, m), "dt": 1.0})
+    assert call("/api/run", {"settings": SETTINGS})[0] == 200
+    run = wait(call, lambda r: not r["busy"])
+    assert run["state"] == "failed" and "diverged" in run["problems"][0]
+    assert call("/api/results?label=coarse")[0] == 422
+
+
+def test_mesh_with_errors_is_not_run(serve):
+    path, call = serve("l_cavity")
+    path.write_text(path.read_text().replace("[time]", "[time]\ndt = 1.0", 1)
+                    if "dt =" not in path.read_text() else
+                    re.sub(r"dt = .*", "dt = 1.0", path.read_text()))
+    before = path.read_text()
+    status, body = call("/api/run", {"settings": SETTINGS})
+    assert status == 422 and "errors" in body["problems"][0] and path.read_text() == before
+
+
+def test_results_label_cannot_leave_the_folder(serve):
+    _, call = serve("l_cavity")
+    assert call("/api/results?label=../../x")[0] == 422
+    assert call("/api/results")[0] == 422
+
+
+def test_two_runs_cannot_share_a_folder(tmp_path):
+    with run._claim(tmp_path), pytest.raises(CaseError, match="another run"):
+        with run._claim(tmp_path):
+            pass

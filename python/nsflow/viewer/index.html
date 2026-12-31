@@ -19,7 +19,7 @@ h1{font-size:16px;margin:0;margin-right:auto}h2{font-size:14px;margin:20px 0 8px
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
 #probe,#legend{position:absolute;left:12px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:5px 9px;font-size:12px;pointer-events:none}
 #probe{top:12px;font-variant-numeric:tabular-nums}#legend{bottom:12px;display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 24px)}
-#probe:empty{display:none}
+#probe:empty,#legend:empty{display:none}
 .key{display:inline-flex;align-items:center;gap:5px}.key i{width:14px;height:4px;display:inline-block}
 .ramp{width:120px;height:10px;display:inline-block}
 aside{border-left:1px solid var(--line);background:var(--panel);padding:14px 16px;overflow:auto}
@@ -29,6 +29,12 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 header select,header button{width:auto}
 button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--panel)}.tools{display:flex;gap:4px}
 #list button,#blist button{text-align:left;margin-top:4px}#blist button{display:flex;align-items:center;gap:8px}#blist i{width:14px;height:4px;flex:none}#savebar{position:sticky;bottom:-14px;background:var(--panel);border-top:1px solid var(--line);margin-top:12px;padding-bottom:12px}#blist [aria-pressed=true] i{outline:1px solid var(--panel)}#blist span{margin-left:auto;font-size:12px}[hidden]{display:none!important}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.two label.f{grid-template-columns:44px 1fr}
+header button.primary,header .tools button{width:auto}#mtools,#rtools{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:5px 0;border-top:1px solid var(--line);vertical-align:top}td:last-child{text-align:right;padding-left:12px}
+.note{border-left:3px solid var(--warning);padding:4px 10px;margin:0 0 12px}.note.error{border-color:var(--error)}.note ul,.note p{margin:0}
+figure{margin:18px 0 0}figcaption{display:flex;justify-content:space-between;gap:8px;font-weight:600}figcaption span{font-weight:400;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{font-size:11px;fill:var(--soft)}svg .ax{stroke:var(--line);stroke-width:1}svg .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}svg .pt{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}svg .goal{stroke:var(--soft);stroke-dasharray:4 3}svg .cur{stroke:var(--soft)}svg .dot{fill:var(--accent);stroke:var(--panel);stroke-width:2}
 button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -43,18 +49,24 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 <main>
 <header>
  <h1 id="title">Mesh viewer</h1>
- <span class="tools" role="group" aria-label="Tool"><button id="tselect" aria-pressed="true">Select</button><button id="tdraw" aria-pressed="false">Draw rectangle</button></span>
+ <span class="tools" role="group" aria-label="View"><button id="vmesh" aria-pressed="true">Mesh</button><button id="vresults" aria-pressed="false">Results</button></span>
+ <span id="mtools"><span class="tools" role="group" aria-label="Tool"><button id="tselect" aria-pressed="true">Select</button><button id="tdraw" aria-pressed="false">Draw rectangle</button></span>
  <button id="undo">Undo</button>
  <label>Snap <input id="snap" type="number" min="0" step="any" style="width:84px"></label>
  <label>Color <select id="color">
   <option value="none">none</option><option value="growth">size jump</option>
   <option value="aspect">aspect ratio</option><option value="size">cell size</option></select></label>
- <label><input type="checkbox" id="grid" checked style="width:auto"> grid lines</label>
+ <label><input type="checkbox" id="grid" checked style="width:auto"> grid lines</label></span>
+ <span id="rtools" hidden><label>Field <select id="field"></select></label>
+ <label><input type="checkbox" id="stream" checked style="width:auto"> streamlines</label>
+ <label id="levels">Mesh <select id="level"></select></label></span>
  <button id="fit">Fit</button>
+ <button id="run" class="primary">Run</button>
 </header>
 <div id="stage"><canvas id="c" tabindex="0" aria-label="Geometry and mesh"></canvas><div id="probe"></div><div id="legend"></div></div>
 </main>
 <aside>
+<div id="meshpane">
  <h2>Solids</h2>
  <div id="list"></div>
  <form id="solidform" hidden>
@@ -97,6 +109,23 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
  <div id="savebar"><div class="row"><button id="save" class="primary">Save</button><button id="revert">Reload file</button></div>
  <div id="msg" class="soft" role="status"></div></div>
  <h2>Quality</h2><p id="summary" class="soft"></p><ul id="items"></ul>
+</div>
+<div id="respane" hidden>
+ <div id="rnote"></div>
+ <section id="progress" hidden>
+  <h2 id="ptitle">Running</h2>
+  <progress id="bar" max="1" value="0" aria-labelledby="ptitle"></progress>
+  <table id="ptable"></table>
+  <div id="phist"></div>
+  <div class="row"><button id="stop">Stop and keep what it has</button></div>
+ </section>
+ <section id="outcome" hidden>
+  <h2 id="rtitle">Results</h2>
+  <table id="rtable"></table>
+  <div id="plots"></div>
+  <p id="rfolder" class="soft" style="overflow-wrap:anywhere"></p>
+ </section>
+</div>
 </aside>
 <script>
 "use strict";
@@ -105,7 +134,7 @@ let D=null, G=null, view=null, dirty=false, stamp=null, seq=0, timer=null, moved
 let S=[], B=[], sel=-1, selB=-1, auto=false, tool="select", fresh=true, undo=[], drag=null;
 const solidForm=$("solidform"), bForm=$("bform"), tidy=v=>Number(v.toPrecision(12));
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue("--"+n).trim();
-const num=v=>Number(v).toPrecision(3).replace(/\.?0+(?=$|e)/,"");
+const num=(v,digits=3)=>String(Number(Number(v).toPrecision(digits)));
 
 async function call(url,body){
   const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -113,6 +142,9 @@ async function call(url,body){
   if(!r.ok) throw new Error((j.problems||["request failed"]).join("\n"));
   return j;
 }
+let savable=false, live={state:"idle",id:0,busy:false};
+function able(on){savable=on;$("save").disabled=!on;buttons()}
+function buttons(){$("run").disabled=!savable||live.busy;$("run").textContent=live.busy?live.state==="running"?"Running…":"Drawing figures…":D&&D.results.some(r=>r.label===D.label)?"Run again":"Run"}
 function say(t,bad){$("msg").textContent=t;$("msg").className=bad?"error":"soft"}
 
 function accept(d,keepForm){
@@ -141,12 +173,12 @@ function accept(d,keepForm){
     if(i.advice){const s=document.createElement("div");s.className="soft";s.textContent=i.advice[0].toUpperCase()+i.advice.slice(1)+".";li.append(s)}
     return li}));
   if(first){fit();const t=d.size[1]/50,k=10**Math.floor(Math.log10(t));$("snap").value=tidy([5,2.5,1.25,1].find(q=>q*k<=t*1.0001)*k)}
-  panel();draw();
+  panel();buttons();notes();draw();
 }
 function fit(){
   moved=false;
-  const W=cv.clientWidth,H=cv.clientHeight,s=Math.min((W-70)/D.size[0],(H-110)/D.size[1]);
-  view={s:Math.max(s,1e-9),x:(W-s*D.size[0])/2,y:(H+s*D.size[1])/2-10};
+  const [Lx,Ly]=extent(),W=cv.clientWidth,H=cv.clientHeight,s=Math.min((W-70)/Lx,(H-110)/Ly);
+  view={s:Math.max(s,1e-9),x:(W-s*Lx)/2,y:(H+s*Ly)/2-10};
 }
 const X=x=>view.x+x*view.s, Y=y=>view.y-y*view.s;
 const metric={growth:(i,j)=>Math.max(G.jx[i],G.jy[j]),aspect:(i,j)=>Math.max(G.dx[i]/G.dy[j],G.dy[j]/G.dx[i]),size:(i,j)=>Math.max(G.dx[i],G.dy[j])};
@@ -164,6 +196,7 @@ function draw(){
   const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   if(cv.width!==Math.round(W*r)||cv.height!==Math.round(H*r)){cv.width=Math.round(W*r);cv.height=Math.round(H*r)}
   ctx.setTransform(r,0,0,r,0,0);ctx.clearRect(0,0,W,H);
+  if(mode==="results")return drawResults(W,H,r);
   const [Lx,Ly]=D.size;
   ctx.fillStyle=css("fluid");ctx.fillRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);
   const seen=(f,lo,hi)=>{let a=0,b=f.length-1;while(a<b-1&&f[a+1]<lo)a++;while(b>a+1&&f[b-1]>hi)b--;return[a,b]};
@@ -230,31 +263,31 @@ function draw(){
 function settings(){const o={};for(const e of form.elements)o[e.name]=e.name==="level"?e.value:e.value===""?null:Number(e.value);return o}
 // A hand-tuned grid is kept as long as only the conditions change.
 const edits=()=>({settings:auto||D.settings.mode!=="zones"?settings():null,solids:S,boundaries:B});
-function touch(){dirty=true;seq++;$("save").disabled=true;clearTimeout(timer);timer=setTimeout(remesh,350)}
+function touch(){dirty=true;seq++;able(false);clearTimeout(timer);timer=setTimeout(remesh,350)}
 async function remesh(){
   if(!form.checkValidity()){say("Some setting is out of range.",true);return}
-  const me=++seq;say("Meshing…");$("save").disabled=true;
-  try{const d=await call("/api/mesh",edits());if(me===seq){accept(d,true);say("Not saved yet.");$("save").disabled=false}}
+  const me=++seq;say("Meshing…");able(false);
+  try{const d=await call("/api/mesh",edits());if(me===seq){accept(d,true);say("Not saved yet.");able(true)}}
   catch(e){if(me===seq)say(e.message,true)}
 }
 form.addEventListener("input",()=>{auto=true;touch()});
 form.addEventListener("submit",e=>e.preventDefault());
 async function reload(note){
   clearTimeout(timer);const me=++seq;
-  try{const d=await call("/api/case");if(me!==seq)return;dirty=false;accept(d);say(note||"");$("save").disabled=false}
-  catch(e){if(me===seq){say(e.message,true);$("save").disabled=true}}
+  try{const d=await call("/api/case");if(me!==seq)return;dirty=false;accept(d);say(note||"");if(!opened){opened=true;openFirst()}able(true)}
+  catch(e){if(me===seq){say(e.message,true);able(false)}}
 }
 $("revert").onclick=()=>reload("Loaded from the file.");
 $("save").onclick=async()=>{
-  const me=++seq;$("save").disabled=true;
+  const me=++seq;able(false);
   try{const d=await call("/api/save",dirty?edits():{});
     try{stamp=(await call("/api/stamp")).stamp}catch{}
     if(me===seq){dirty=false;accept(d);say("Saved to case.toml and "+d.saved)}}
   catch(e){if(me===seq)say(e.message,true)}
-  if(me===seq)$("save").disabled=false;
+  if(me===seq)able(true);
 };
 setInterval(async()=>{
-  let s;try{s=(await call("/api/stamp")).stamp}catch{return}
+  let s;try{const j=await call("/api/stamp");s=j.stamp;progress(j.run)}catch{return}
   if(stamp!==null&&s!==stamp){
     if(dirty){say("case.toml changed on disk. Your settings are kept: press Reload file to discard them.",true)}
     else reload("The file changed: reloaded.");
@@ -293,7 +326,7 @@ solidForm.addEventListener("submit",e=>e.preventDefault());
 solidForm.addEventListener("input",()=>{
   const s=S[sel];
   if(!s)return;
-  if(!solidForm.checkValidity()){seq++;clearTimeout(timer);dirty=true;$("save").disabled=true;say("Complete the name, position and size.",true);return}
+  if(!solidForm.checkValidity()){seq++;clearTimeout(timer);dirty=true;able(false);say("Complete the name, position and size.",true);return}
   if(!typing){keep();typing=true}
   const v=Object.fromEntries([...solidForm.elements].map(e=>[e.name,e.name==="name"?e.value:e.value===""?null:Number(e.value)]));
   const before=copy([s])[0];s.name=v.name;s.temperature=v.t;s.min=[v.x,v.y];s.max=[tidy(v.x+v.w),tidy(v.y+v.h)];solidMoved(before,s);edited();
@@ -390,7 +423,7 @@ bForm.addEventListener("focusout",()=>{const bad=!bForm.checkValidity();setTimeo
 bForm.addEventListener("submit",e=>e.preventDefault());
 bForm.addEventListener("input",e=>{
   const b=B[selB],t=e.target;if(!b)return;
-  if(!t.checkValidity()){seq++;clearTimeout(timer);dirty=true;$("save").disabled=true;say("Complete the boundary values.",true);return}
+  if(!t.checkValidity()){seq++;clearTimeout(timer);dirty=true;able(false);say("Complete the boundary values.",true);return}
   if(!typing){keep();typing=true}
   const a=along(b.side),v=t.value;
   if(t.name==="name"||t.name==="profile")b[t.name]=v;
@@ -404,7 +437,7 @@ bForm.addEventListener("input",e=>{
 });
 $("split").onclick=()=>{const b=B[selB];if(b){const a=along(b.side),m=(b.range[0]+b.range[1])/2,s=snap(m,a);splitBoundary(selB,s>b.range[0]&&s<b.range[1]?s:m)}};
 $("bdel").onclick=removeBoundary;
-cv.addEventListener("dblclick",e=>{if(!D||tool!=="select")return;const p=at(e),k=pick(p);if(k.kind==="side"){const a=along(B[k.k].side);splitBoundary(k.k,snap(p[a],a))}});
+cv.addEventListener("dblclick",e=>{if(!D||mode==="results"||tool!=="select")return;const p=at(e),k=pick(p);if(k.kind==="side"){const a=along(B[k.k].side);splitBoundary(k.k,snap(p[a],a))}});
 
 const step=()=>Math.max(Number($("snap").value)||0,0);
 // Nearby edges win over the snap step, so shapes line up exactly.
@@ -432,7 +465,7 @@ function pick(p){
 cv.addEventListener("pointerdown",e=>{
   if(!D||e.button>1)return;
   const p=at(e);cv.setPointerCapture(e.pointerId);
-  if(e.button===1){e.preventDefault();drag={kind:"pan"}}
+  if(e.button===1||mode==="results"){e.preventDefault();drag={kind:"pan"}}
   else if(tool==="draw"){const a=[snap(p[0],0),snap(p[1],1)];drag={kind:"draw",from:a,min:[...a],max:[...a]}}
   else{
     drag=pick(p);
@@ -479,6 +512,7 @@ cv.addEventListener("pointermove",e=>{
     draw();return;
   }
   const P=$("probe"),[x,y]=p;
+  if(mode==="results"){P.textContent=probeResults(x,y);cv.style.cursor="grab";return}
   if(tool==="select"){const k=pick(p);cv.style.cursor=k.kind==="pan"?"grab":k.kind==="side"?"pointer":k.kind==="end"?(along(B[selB].side)?"ns-resize":"ew-resize"):k.kind==="move"?"move":k.ends[0]===null?"ns-resize":k.ends[1]===null?"ew-resize":k.ends[0]===k.ends[1]?"nesw-resize":"nwse-resize"}
   if(x<0||y<0||x>D.size[0]||y>D.size[1]){P.textContent="";return}
   const s=S.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);
@@ -493,11 +527,11 @@ function release(cancel){
   }else if(d.kind!=="pan"&&d.kind!=="side"&&d.moved){
     if(cancel){restore(d.before);edited()}
     else{undo.push(d.before);edited()}
-  }else if(d.kind==="pan"&&!d.moved&&(sel>=0||selB>=0))choose(-1,-1);
+  }else if(d.kind==="pan"&&!d.moved&&mode==="mesh"&&(sel>=0||selB>=0))choose(-1,-1);
 }
 cv.addEventListener("pointerup",()=>release(false));cv.addEventListener("pointercancel",()=>release(true));
 addEventListener("keydown",e=>{
-  if(e.target.matches("input,select"))return;
+  if(mode==="results"||e.target.matches("input,select"))return;
   if(e.key==="Escape"){drag?release(true):(setTool("select"),choose(-1,-1))}
   else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(!drag)undoLast()}
   else if(e.target===cv&&selB>=0&&!drag&&(e.key==="Delete"||e.key==="Backspace")){e.preventDefault();removeBoundary()}
@@ -514,6 +548,212 @@ cv.addEventListener("wheel",e=>{e.preventDefault();if(!D)return;moved=true;const
   view.x=e.offsetX-(e.offsetX-view.x)*f;view.y=e.offsetY-(e.offsetY-view.y)*f;view.s*=f;draw()},{passive:false});
 new ResizeObserver(()=>{if(D){if(!moved)fit();draw()}}).observe($("stage"));
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
+// ---- running and results ---------------------------------------------------
+let mode="mesh", R=null, opened=false, asked=0;
+function extent(){return mode==="results"&&R?R.size:D.size}
+function setMode(m){
+  const old=D?extent().join():"";mode=m;
+  $("vmesh").setAttribute("aria-pressed",m==="mesh");$("vresults").setAttribute("aria-pressed",m==="results");
+  $("mtools").hidden=$("meshpane").hidden=m!=="mesh";$("rtools").hidden=m!=="results"||!R;$("respane").hidden=m!=="results";
+  $("probe").textContent="";
+  if(D){if(extent().join()!==old)fit();notes();draw()}
+}
+const best=()=>D.results.find(r=>r.label===D.label)||D.results.find(r=>r.current)||D.results[0];
+function openFirst(){const b=best();if(live.state==="running"||b&&b.current)showResults()}
+async function showResults(label){
+  setMode("results");label??=R&&D.results.some(r=>r.label===R.label)?R.label:best()?.label;
+  if(label)await loadResults(label);
+}
+async function loadResults(label){
+  const me=++asked;let d;
+  try{d=await call("/api/results?label="+encodeURIComponent(label))}
+  catch(e){if(me===asked){R=null;$("outcome").hidden=$("rtools").hidden=true;notes(e.message);draw()}return}
+  if(me!==asked)return;
+  const f32=s=>new Float32Array(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer), first=!R, size=D?extent().join():"";
+  R={...d,x:d.x_faces,y:d.y_faces,nx:d.x_faces.length-1,ny:d.y_faces.length-1,psi:f32(d.psi),fields:d.fields.map(f=>({...f,data:f32(f.data)}))};
+  R.size=[R.x[R.nx],R.y[R.ny]];R.lines=isolines(R,18);
+  D.results=D.results.filter(r=>r.label!==d.label).concat({label:d.label,current:d.current&&!dirty}).sort((a,b)=>a.label<b.label?-1:1);
+  const was=$("field").value,cap=n=>n[0].toUpperCase()+n.slice(1);
+  $("field").replaceChildren(...R.fields.map(f=>new Option(cap(f.name),f.name)));if(R.fields.some(f=>f.name===was))$("field").value=was;
+  $("level").replaceChildren(...D.results.map(r=>new Option(r.label,r.label)));$("level").value=R.label;$("levels").hidden=D.results.length<2;
+  outcome();buttons();
+  if(mode==="results"){$("rtools").hidden=false;if(extent().join()!==size)fit();notes();draw()}
+}
+$("vmesh").onclick=()=>setMode("mesh");$("vresults").onclick=()=>showResults();
+$("field").onchange=$("stream").onchange=draw;$("level").onchange=()=>loadResults($("level").value);
+
+function duration(s){s=Math.round(s);return s<60?s+" s":s<3600?`${Math.floor(s/60)} min ${s%60} s`:`${Math.floor(s/3600)} h ${Math.floor(s%3600/60)} min`}
+function rows(table,list){table.replaceChildren(...list.map(([a,b])=>{const r=document.createElement("tr");for(const v of [a,b]){const c=document.createElement("td");c.textContent=v;r.append(c)}return r}))}
+const stale=()=>{const r=R&&D.results.find(r=>r.label===R.label);return R&&!(r&&r.current)};
+function notes(error){
+  const out=[],add=(text,bad)=>{const p=document.createElement("div");p.className="note"+(bad?" error":"");p.style.whiteSpace="pre-line";p.textContent=text;out.push(p)};
+  if(error)add(error,true);
+  if(live.state==="failed")add("The run failed.\n"+live.problems.join("\n"),true);
+  if(live.figures&&!["drawing","ready"].includes(live.figures))add(live.figures,true);
+  if(R&&live.state==="running")add("The map shows the previous results until this run ends.");
+  else if(R&&stale())add("The case has changed since these results. Run it again to update them.");
+  if(R&&live.state!=="running"&&!stale()){
+    if(R.summary.status==="interrupted")add("This run was stopped before its end.");
+    if(unsteady())add(`The flow was still changing at the end: change rate ${num(R.summary.change_rate)}, wanted ${num(R.steady_tol)}. Raise t_end or max_steps in case.toml, unless the flow is periodic.`);
+  }
+  if(!R&&!error&&live.state!=="running"&&live.state!=="failed")add("No results yet. Press Run.");
+  $("rnote").replaceChildren(...out);
+}
+const unsteady=()=>R.summary.status==="finished"&&R.steady_tol>0&&R.summary.change_rate>R.steady_tol;
+function quantity(k){
+  const m={Cd_last:"drag coefficient at the end",Cl_last:"lift coefficient at the end",St:"Strouhal number",u_max:"largest |u| on the mid-plane",v_max:"largest |v| on the mid-plane"};
+  return m[k]||(k.startsWith("Nu_solid_")?"mean Nusselt number, "+k.slice(9):k.startsWith("Nu_")?"mean Nusselt number, "+k.slice(3):k);
+}
+function outcome(){
+  const s=R.summary,cap=t=>t[0].toUpperCase()+t.slice(1),v=n=>n===null?"not periodic":num(n,5);
+  $("outcome").hidden=false;
+  rows($("rtable"),[["Outcome",{steady:"Steady",finished:unsteady()?"Not steady":"Completed",interrupted:"Stopped early"}[s.status]||s.status],
+    ["Mesh",`${R.nx} × ${R.ny} cells`],["Simulated time",num(s.time)],["Steps",String(s.steps)],["Took",duration(s.seconds)],
+    ["Largest divergence",num(s.max_divergence)],...("mass_imbalance" in s?[["Mass imbalance",num(s.mass_imbalance)]]:[]),
+    ...Object.entries(s.monitors).flatMap(([m,o])=>Object.entries(o).map(([k,q])=>[cap(quantity(k))+(m.startsWith("forces:")?", "+m.slice(7):""),v(q)]))]);
+  $("plots").replaceChildren(...R.plots.map(plot));
+  $("rfolder").textContent=`Fields for ParaView, data and figures are in ${R.folder}.`;
+}
+
+function progress(r){
+  if(!D){live=r;return}
+  const was=live;live=r;
+  const on=r.state==="running",changed=was.id!==r.id||was.state!==r.state||was.figures!==r.figures;
+  $("progress").hidden=!on;
+  if(on){
+    $("ptitle").textContent=r.stopping?"Stopping…":r.step?"Running":"Starting…";$("stop").disabled=r.stopping;
+    $("bar").value=r.step/r.steps;
+    rows($("ptable"),[["Step",`${r.step} of ${r.steps}`],["Simulated time",num(r.time)],["Elapsed",duration(r.elapsed)],
+      ["Time left, at most",r.left===null?"…":duration(r.left)],["Change rate",r.rate===null?"…":num(r.rate)+(r.steady_tol>0?`, stops at ${num(r.steady_tol)}`:"")]]);
+    $("phist").replaceChildren(...(r.history.length>1?[plot({title:"Change rate",xlabel:"t",x:r.history.map(h=>h[0]),y:r.history.map(h=>h[1]),log:true,goal:r.steady_tol||null})]:[]));
+  }
+  if(was.busy!==r.busy)buttons();
+  if(!changed)return;
+  if(on&&!was.id&&mode==="mesh")setMode("results");
+  if(r.state==="done"&&was.state==="running"){if(mode==="results")loadResults(r.label);else{D.results=D.results.filter(q=>q.label!==r.label).concat({label:r.label,current:!dirty});R=null;buttons();say("The run has ended: see Results.")}}
+  notes();
+}
+$("run").onclick=async()=>{
+  const old=D.results.some(r=>r.label===D.label);
+  if(old&&!confirm("This case already has results. They will be replaced when the new run ends or is stopped. Run it again?"))return;
+  const me=++seq;clearTimeout(timer);able(false);
+  try{
+    const d=await call("/api/run",{...(dirty?edits():{}),replace:old});
+    dirty=false;try{stamp=(await call("/api/stamp")).stamp}catch{}
+    if(me===seq){accept(d);say("Saved to case.toml and "+d.saved)}
+    if(R&&R.label!==d.label)R=null;
+    $("outcome").hidden=!R;progress(d.run);setMode("results");
+  }catch(e){if(mode==="results")notes(e.message);say(e.message,true)}
+  if(me===seq)able(true);
+};
+$("stop").onclick=async()=>{try{progress((await call("/api/stop",{})).run)}catch(e){notes(e.message)}};
+
+// Contour lines of the stream function, in domain coordinates.
+function isolines(R,n){
+  const path=new Path2D(),{psi,x,y,nx,ny}=R,w=nx+1;let lo=Infinity,hi=-Infinity;
+  for(const v of psi){if(v<lo)lo=v;if(v>hi)hi=v}
+  const step=(hi-lo)/n;if(!(step>0))return path;
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const k=j*w+i,a=psi[k],b=psi[k+1],c=psi[k+w+1],d=psi[k+w];
+    const mn=Math.min(a,b,c,d),mx=Math.max(a,b,c,d);
+    for(let q=Math.max(0,Math.ceil((mn-lo)/step-.5));q<n;q++){
+      const v=lo+(q+.5)*step;if(v>=mx)break;
+      const p=[],cut=(s,e,x0,y0,x1,y1)=>{if((s>v)!==(e>v)){const t=(v-s)/(e-s);p.push([x0+t*(x1-x0),y0+t*(y1-y0)])}};
+      cut(a,b,x[i],y[j],x[i+1],y[j]);cut(b,c,x[i+1],y[j],x[i+1],y[j+1]);cut(c,d,x[i+1],y[j+1],x[i],y[j+1]);cut(d,a,x[i],y[j+1],x[i],y[j]);
+      for(let m=0;m+1<p.length;m+=2){path.moveTo(...p[m]);path.lineTo(...p[m+1])}
+    }
+  }
+  return path;
+}
+const paint=document.createElement("canvas");
+function drawResults(W,H,r){
+  const L=$("legend"),[Lx,Ly]=extent();
+  ctx.fillStyle=css("fluid");ctx.fillRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);
+  if(!R){
+    L.replaceChildren();ctx.fillStyle=css("solid");
+    for(const s of S)ctx.fillRect(X(s.min[0]),Y(s.max[1]),(s.max[0]-s.min[0])*view.s,(s.max[1]-s.min[1])*view.s);
+    ctx.strokeStyle=css("wall");ctx.lineWidth=2;ctx.strokeRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);return;
+  }
+  const f=R.fields.find(f=>f.name===$("field").value)||R.fields[0],[lo,hi]=f.limits;
+  // One colour per screen pixel, straight from the data.
+  const xa=Math.max(Math.round(X(0)*r),0),xb=Math.min(Math.round(X(Lx)*r),cv.width),ya=Math.max(Math.round(Y(Ly)*r),0),yb=Math.min(Math.round(Y(0)*r),cv.height),w=xb-xa,h=yb-ya;
+  if(w>0&&h>0){
+    const find=(n,edges,cells,at)=>{const id=new Int32Array(n),t=new Float32Array(n);let k=0;
+      for(let q=0;q<n;q++){const v=at(q);while(k<cells-1&&edges[k+1]<=v)k++;id[q]=k;t[q]=Math.min(Math.max((v-edges[k])/(edges[k+1]-edges[k]),0),1)}return[id,t]};
+    const [ci,ct]=find(w,R.x,R.nx,q=>((xa+q+.5)/r-view.x)/view.s),[ri,rt]=find(h,R.y,R.ny,q=>(view.y-(yb-q-.5)/r)/view.s);
+    const img=ctx.createImageData(w,h),px=img.data,lut=new Uint8ClampedArray(1024*3),span=hi-lo||1,cols=f.corners?R.nx+1:R.nx;
+    for(let k=0;k<1024;k++){const z=k/1023*63,m=Math.min(Math.floor(z),62);for(let c=0;c<3;c++)lut[3*k+c]=f.colors[m][c]+(f.colors[m+1][c]-f.colors[m][c])*(z-m)}
+    for(let q=0;q<h;q++){
+      const j=ri[q],b=rt[q];let o=(h-1-q)*w*4;
+      for(let p=0;p<w;p++,o+=4){
+        const k=j*cols+ci[p];let v=f.data[k];
+        if(f.corners){const a=ct[p];v=(v*(1-a)+f.data[k+1]*a)*(1-b)+(f.data[k+cols]*(1-a)+f.data[k+cols+1]*a)*b}
+        if(v!==v)continue;
+        const m=3*Math.min(Math.max(Math.round((v-lo)/span*1023),0),1023);
+        px[o]=lut[m];px[o+1]=lut[m+1];px[o+2]=lut[m+2];px[o+3]=255;
+      }
+    }
+    paint.width=w;paint.height=h;paint.getContext("2d").putImageData(img,0,0);
+    ctx.imageSmoothingEnabled=false;ctx.drawImage(paint,xa/r,ya/r,w/r,h/r);
+  }
+  if($("stream").checked){
+    const p=new Path2D();p.addPath(R.lines,new DOMMatrix([view.s,0,0,-view.s,view.x,view.y]));
+    ctx.strokeStyle=f.name==="speed"?"rgba(255,255,255,.7)":"rgba(0,0,0,.55)";ctx.lineWidth=.9;ctx.stroke(p);
+  }
+  ctx.font="12px system-ui,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.lineWidth=2;ctx.strokeStyle=css("wall");
+  for(const s of R.solids){
+    const x=X(s.min[0]),y=Y(s.max[1]),w=(s.max[0]-s.min[0])*view.s,h=(s.max[1]-s.min[1])*view.s;
+    ctx.fillStyle=css("solid");ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
+    if(w>ctx.measureText(s.name).width+8&&h>16){ctx.fillStyle=css("panel");ctx.fillText(s.name,x+w/2,y+h/2)}
+  }
+  ctx.strokeRect(X(0),Y(Ly),Lx*view.s,Ly*view.s);
+  const key=document.createElement("span"),bar=document.createElement("span");key.className="key";bar.className="ramp";
+  const clipped=f.name==="pressure"||f.name==="vorticity";
+  bar.style.background=`linear-gradient(90deg,${f.colors.filter((_,k)=>k%7===0).map(c=>`rgb(${c.join()})`).join()})`;
+  const name=document.createElement("b");name.textContent=f.name[0].toUpperCase()+f.name.slice(1);
+  key.append(name,num(lo)+(clipped?" or less":""),bar,num(hi)+(clipped?" or more":""));L.replaceChildren(key);
+}
+function probeResults(x,y){
+  if(!R||x<0||y<0||x>R.size[0]||y>R.size[1])return "";
+  const s=R.solids.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);let out=`x ${num(x)}  y ${num(y)}`;
+  if(s)return out+"  solid: "+s.name;
+  let i=0,j=0;while(i<R.nx-1&&R.x[i+1]<x)i++;while(j<R.ny-1&&R.y[j+1]<y)j++;
+  for(const f of R.fields){let k=j*R.nx+i;
+    if(f.corners)k=(j+(y-R.y[j]>R.y[j+1]-y?1:0))*(R.nx+1)+i+(x-R.x[i]>R.x[i+1]-x?1:0);
+    out+=`  ${f.name} ${num(f.data[k])}`}
+  return out;
+}
+
+// Small line chart: {title, xlabel, ylabel, x, y, ylim, points, points_name, log, goal}
+function plot(p){
+  const NS="http://www.w3.org/2000/svg",el=(n,a,text)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(text!==undefined)e.textContent=text;return e};
+  const w=306,h=150,l=46,b=22,f=p.log?Math.log10:v=>v,pts=p.points||[];
+  const ends=(a,pad)=>{let lo=Infinity,hi=-Infinity;for(const v of a){if(v<lo)lo=v;if(v>hi)hi=v}if(hi-lo<1e-12){lo-=.5;hi+=.5}const d=(hi-lo)*pad;return[lo-d,hi+d]};
+  const [x0,x1]=ends([...p.x,...pts.map(q=>q[0])],0),[y0,y1]=p.ylim||ends([...p.y.map(f),...pts.map(q=>q[1]),...(p.goal?[f(p.goal)]:[])],.05);
+  const px=v=>l+(v-x0)/(x1-x0)*(w-l-6),py=v=>6+(y1-v)/(y1-y0)*(h-b-6);
+  const ticks=(lo,hi,n)=>{const t=(hi-lo)/n,k=10**Math.floor(Math.log10(t)),s=[1,2,5,10].find(q=>q*k>=t)*k,o=[];for(let v=Math.ceil(lo/s-1e-9)*s;v<=hi+1e-9*s;v+=s)o.push(tidy(Math.abs(v)<s*1e-9?0:v));return o};
+  const svg=el("svg",{viewBox:`0 0 ${w} ${h}`,role:"img","aria-label":`${p.title} against ${p.xlabel}`}),id="clip"+(plot.n=(plot.n||0)+1);
+  for(const v of ticks(y0,y1,3)){if(p.log&&v%1)continue;svg.append(el("line",{class:"ax",x1:l,x2:w-6,y1:py(v),y2:py(v)}),el("text",{x:l-5,y:py(v)+4,"text-anchor":"end"},p.log?`1e${v}`:tidy(v)))}
+  for(const v of ticks(x0,x1,5))svg.append(el("text",{x:px(v),y:h-6,"text-anchor":px(v)>w-16?"end":"middle"},tidy(v)));
+  const c=el("clipPath",{id});c.append(el("rect",{x:l,y:4,width:w-l-4,height:h-b-2}));
+  svg.append(c,el("path",{class:"ln","clip-path":`url(#${id})`,d:"M"+p.x.map((v,k)=>px(v).toFixed(1)+","+Math.max(-999,Math.min(999,py(f(p.y[k])))).toFixed(1)).join("L")}));
+  if(p.goal)svg.append(el("line",{class:"goal",x1:l,x2:w-6,y1:py(f(p.goal)),y2:py(f(p.goal))}));
+  for(const q of pts)svg.append(el("circle",{class:"pt",cx:px(q[0]),cy:py(q[1]),r:3.5}));
+  const cur=el("line",{class:"cur",y1:6,y2:h-b,visibility:"hidden"}),dot=el("circle",{class:"dot",r:4,visibility:"hidden"});svg.append(cur,dot);
+  const fig=document.createElement("figure"),cap=document.createElement("figcaption"),read=document.createElement("span");
+  const idle=p.points_name?"— computed   ○ "+p.points_name:p.goal?"dashed: where it stops":"";read.textContent=idle;cap.append(p.title,read);fig.append(cap,svg);
+  svg.addEventListener("pointermove",e=>{
+    const r=svg.getBoundingClientRect(),mx=(e.clientX-r.left)*w/r.width,my=(e.clientY-r.top)*h/r.height;let k=0,d=Infinity;
+    // Profiles can be steep in y, so the nearest point counts, not the nearest x.
+    const steep=p.ylabel==="y";
+    p.x.forEach((v,i)=>{const q=steep?Math.abs(py(p.y[i])-my):Math.abs(px(v)-mx);if(q<d){d=q;k=i}});
+    const cx=px(p.x[k]),cy=py(f(p.y[k]));for(const [n,v] of [["x1",cx],["x2",cx],["visibility","visible"]])cur.setAttribute(n,v);
+    dot.setAttribute("cx",cx);dot.setAttribute("cy",cy);dot.setAttribute("visibility",cy>=4&&cy<=h-b?"visible":"hidden");
+    read.textContent=`${p.xlabel} ${num(p.x[k])}, ${p.ylabel||"value"} ${Number(p.y[k]).toPrecision(4)}`;
+  });
+  svg.addEventListener("pointerleave",()=>{cur.setAttribute("visibility","hidden");dot.setAttribute("visibility","hidden");read.textContent=idle});
+  return fig;
+}
 reload();
 </script>
 </body>

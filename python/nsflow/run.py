@@ -1,6 +1,8 @@
 """Prepare run.json, launch the C++ solver and collect its results."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import math
 import shutil
@@ -46,10 +48,14 @@ def config(case, mesh) -> dict:
         "monitors": case.monitors}
 
 
-def _launch(jobs, quiet=False) -> list[int]:
-    """Run the solver on (folder, out) pairs at the same time; only the last one prints."""
+def require_solver():
     if not SOLVER.exists():
         raise CaseError(f"{SOLVER.relative_to(ROOT)} not found; build it first: ./ns build")
+
+
+def _launch(jobs, quiet=False) -> list[int]:
+    """Run the solver on (folder, out) pairs at the same time; only the last one prints."""
+    require_solver()
     procs = [subprocess.Popen([SOLVER, folder, out],
                               stdout=subprocess.DEVNULL if quiet or k + 1 < len(jobs) else None)
              for k, (folder, out) in enumerate(jobs)]
@@ -71,6 +77,15 @@ def load_mesh(case, folder: Path) -> dict:
     return mesh
 
 
+def is_current(case, results: Path) -> bool:
+    """Whether the results belong to the case and settings as they are now."""
+    mesh = json.loads((results / "mesh.json").read_text())
+    run = json.loads((results / "run.json").read_text())
+    now = config(case, mesh)
+    # Settings added to run.json later on do not count.
+    return mesh.get("case_hash") == case.mesh_hash() and all(now.get(k) == v for k, v in run.items())
+
+
 def solve(case, folder: Path, force=False) -> dict:
     """Run the solver. Finished results replace old ones only when complete."""
     mesh = load_mesh(case, folder)
@@ -79,8 +94,29 @@ def solve(case, folder: Path, force=False) -> dict:
     return solve_all(case, [(folder, config(case, mesh))])[0]
 
 
-def solve_all(case, jobs) -> list[dict]:
-    """Run (folder, settings) pairs, each on the mesh.json of its folder."""
+@contextlib.contextmanager
+def _claim(folder: Path):
+    """Keep two runs, from any terminal or viewer, out of the same folder."""
+    with open(folder / ".lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CaseError(f"another run is using {folder}") from None
+        yield
+
+
+def solve_all(case, jobs, launch=None) -> list[dict]:
+    """Run (folder, settings) pairs, each on the mesh.json of its folder.
+
+    launch(pairs) starts the solver and returns the exit codes.
+    """
+    with contextlib.ExitStack() as claims:
+        for folder, _ in jobs:
+            claims.enter_context(_claim(folder))
+        return _solve_all(case, jobs, launch or _launch)
+
+
+def _solve_all(case, jobs, launch):
     partials = []
     for folder, settings in jobs:
         partial = folder / "results.partial"
@@ -93,7 +129,7 @@ def solve_all(case, jobs) -> list[dict]:
         shutil.copyfile(case.path, partial / "case.toml")
         partials.append(partial)
     problems = []
-    for code, partial, (_, settings) in zip(_launch([(p, p) for p in partials]), partials, jobs):
+    for code, partial, (_, settings) in zip(launch([(p, p) for p in partials]), partials, jobs):
         if code == 3:
             problems += [f"diverged with dt = {settings['dt']:g}; see {partial}",
                          "try dt = \"auto\" or a smaller dt"]

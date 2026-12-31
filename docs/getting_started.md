@@ -74,6 +74,6 @@ build/operator_verify && .venv/bin/python plotters/plot_convergence.py     # ope
 |---|---|
 | `the solution diverged; reduce dt` | set `dt = "auto"`, or a smaller value: the limit is about $h_{\min}^2/(8\nu)$ ([theory/equations.md §6](theory/equations.md#6-stability-of-the-explicit-scheme)) |
 | the mesh report has errors | each one says what to change; `--ignore-quality` runs anyway |
-| the run is too slow | `--level coarse`; `--estimate` tells the time before starting |
+| the run is too slow | `--level coarse`; `ns solve CASE --estimate` tells the time before starting |
 | the run never stops early | set `steady_tol` in `[time]`; periodic flows never get steady |
 | `results` already exist | `--force` replaces them |

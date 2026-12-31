@@ -53,29 +53,24 @@ def _side_speed(mesh, F, side):
     return node[:, None] if vertical else node[None, :]
 
 
-def _field(name, label, F, values, mesh, out, cmap, symmetric=False, corners=False, psi=None):
+def _field(f, F, mesh, out, psi):
     lx, ly = F.xf[-1], F.yf[-1]
     width = nsplot.TEXTWIDTH if lx > 1.5 * ly else 3.6
     fig, ax = plt.subplots(figsize=(width, max(1.2, width * 0.8 * ly / lx) + 0.5))
-    if symmetric:
-        # Corners of solids and lids are singular: scale to the bulk of the field.
-        top = np.nanpercentile(np.abs(values), 98) or 1.0
-        lim = dict(vmin=-top, vmax=top)
+    lim = dict(vmin=f["limits"][0], vmax=f["limits"][1])
+    if f["corners"]:
+        im = ax.pcolormesh(F.xf, F.yf, f["values"], cmap=f["cmap"], shading="gouraud", rasterized=True, **lim)
     else:
-        lim = {}
-    if corners:
-        im = ax.pcolormesh(F.xf, F.yf, values, cmap=cmap, shading="gouraud", rasterized=True, **lim)
-    else:
-        im = ax.pcolormesh(F.xf, F.yf, values, cmap=cmap, rasterized=True, **lim)
-    if psi is not None and np.ptp(psi) > 0:
+        im = ax.pcolormesh(F.xf, F.yf, f["values"], cmap=f["cmap"], rasterized=True, **lim)
+    if f["streamlines"] and np.ptp(psi) > 0:
         ax.contour(F.xf, F.yf, psi, 18, colors="k", linewidths=0.4, linestyles="solid", alpha=0.7)
     for s in mesh["solids"]:
         ax.add_patch(Rectangle(s["min"], s["max"][0] - s["min"][0], s["max"][1] - s["min"][1],
                                facecolor="0.6", edgecolor="k", linewidth=0.6, zorder=3))
     ax.set(xlabel="$x$", ylabel="$y$", xlim=(0, lx), ylim=(0, ly))
     nsplot.plain_axes(ax)
-    nsplot.colorbar(fig, im, ax, label)
-    nsplot.save(fig, str(out), name)
+    nsplot.colorbar(fig, im, ax, f["label"])
+    nsplot.save(fig, str(out), f["name"])
 
 
 def _reference(case_name, Re):
@@ -93,48 +88,90 @@ def _reference(case_name, Re):
     return [np.array(tables[t])[:, [0, k]] for t in ("TABLE_I", "TABLE_II")]
 
 
+def load(results: Path):
+    """Inputs and staggered fields of a results folder: mesh, run, F."""
+    return (json.loads((results / "mesh.json").read_text()),
+            json.loads((results / "run.json").read_text()),
+            nsplot.load_staggered(str(results / "fields")))
+
+
+def fields(mesh, F):
+    """Stream function and the drawable fields: values, colours and limits."""
+    solid = np.concatenate([np.full(n, v) for v, n in mesh["cell_solid_rle"]])
+    solid = solid.reshape(mesh["ny"], mesh["nx"]) > 0
+
+    def field(name, label, values, cmap, symmetric=False, corners=False, streamlines=False):
+        if not corners:
+            values = np.where(solid, np.nan, values)
+        if symmetric:
+            # Corners of solids and lids are singular: scale to the bulk of the field.
+            top = float(np.nanpercentile(np.abs(values), 98)) or 1.0
+            limits = [-top, top]
+        else:
+            limits = [float(np.nanmin(values)), float(np.nanmax(values))]
+        return dict(name=name, label=label, values=values, cmap=cmap, limits=limits,
+                    corners=corners, streamlines=streamlines)
+
+    speed = field("speed", r"$|\mathbf{u}|$", np.hypot(F.u_centre(), F.v_centre()), "viridis", streamlines=True)
+    speed["limits"][0] = 0.0
+    w = nsplot.vorticity(F, *(_side_speed(mesh, F, s) for s in ("south", "north", "west", "east")))
+    out = [
+        speed,
+        field("pressure", "$p$", F.p - np.median(F.p[~solid]), nsplot.CMAP_DIVERGING, symmetric=True),
+        field("vorticity", r"$\omega_z$", w, nsplot.CMAP_DIVERGING, symmetric=True, corners=True)]
+    if F.T is not None:
+        out.append(field("temperature", r"$\theta$", F.T, nsplot.CMAP_THERMAL, streamlines=True))
+    return nsplot.stream_function(F), out
+
+
+def span(values):
+    """Vertical range of a force plot."""
+    # Leave the impulsive start out of the scale.
+    tail = values[len(values) // 10:]
+    # A span below 0.02 is round-off or a steady value, not a signal.
+    mid, half = 0.5 * (tail.max() + tail.min()), max(0.6 * np.ptp(tail), 0.01)
+    return float(mid - half), float(mid + half)
+
+
+def forces(results: Path):
+    """(solid, time, {"Cd": values, "Cl": values}) for every force record worth drawing."""
+    for path in sorted((results / "data").glob("forces_*.csv")):
+        d = _csv(path)
+        if len(d["time"]) >= 2:
+            yield path.stem.removeprefix("forces_"), d["time"], {k: d[k] for k in ("Cd", "Cl")}
+
+
+def centerlines(results: Path, mesh, run):
+    """Mid-plane profiles (y, u), (x, v) and Ghia's points for them, or None."""
+    if not (results / "data" / "centerline_u.csv").exists():
+        return None
+    u, v = _csv(results / "data" / "centerline_u.csv"), _csv(results / "data" / "centerline_v.csv")
+    return (u["y"], u["u"]), (v["x"], v["v"]), _reference(mesh["case"], run["Re"])
+
+
 def figures(results: Path) -> Path:
-    mesh = json.loads((results / "mesh.json").read_text())
-    run = json.loads((results / "run.json").read_text())
-    F = nsplot.load_staggered(str(results / "fields"))
+    mesh, run, F = load(results)
     nsplot.apply_style()
     out = results / "figures"
     out.mkdir(exist_ok=True)
 
-    solid = np.concatenate([np.full(n, v) for v, n in mesh["cell_solid_rle"]])
-    solid = solid.reshape(mesh["ny"], mesh["nx"]) > 0
-    hide = lambda a: np.where(solid, np.nan, a)
-    psi = nsplot.stream_function(F)
-    _field("speed", r"$|\mathbf{u}|$", F, hide(np.hypot(F.u_centre(), F.v_centre())), mesh, out,
-           "viridis", psi=psi)
-    p = hide(F.p)
-    _field("pressure", "$p$", F, p - np.nanmedian(p), mesh, out, nsplot.CMAP_DIVERGING, symmetric=True)
-    w = nsplot.vorticity(F, *(_side_speed(mesh, F, s) for s in ("south", "north", "west", "east")))
-    _field("vorticity", r"$\omega_z$", F, w, mesh, out, nsplot.CMAP_DIVERGING, symmetric=True, corners=True)
-    if F.T is not None:
-        _field("temperature", r"$\theta$", F, hide(F.T), mesh, out, nsplot.CMAP_THERMAL, psi=psi)
+    psi, drawn = fields(mesh, F)
+    for f in drawn:
+        _field(f, F, mesh, out, psi)
 
-    for path in sorted((results / "data").glob("forces_*.csv")):
-        d = _csv(path)
-        if len(d["time"]) < 2:
-            continue
+    for solid, time, c in forces(results):
         fig, axes = plt.subplots(2, 1, sharex=True, figsize=(nsplot.TEXTWIDTH, 3.2))
         for ax, key, label in zip(axes, ("Cd", "Cl"), ("$C_D$", "$C_L$")):
-            ax.plot(d["time"], d[key], color="k", linewidth=0.8)
-            # Leave the impulsive start out of the scale.
-            tail = d[key][len(d[key]) // 10:]
-            # A span below 0.02 is round-off or a steady value, not a signal.
-            mid, half = 0.5 * (tail.max() + tail.min()), max(0.6 * np.ptp(tail), 0.01)
-            ax.set(ylabel=label, ylim=(mid - half, mid + half))
+            ax.plot(time, c[key], color="k", linewidth=0.8)
+            ax.set(ylabel=label, ylim=span(c[key]))
         axes[1].set_xlabel("$t$")
-        nsplot.save(fig, str(out), path.stem)
+        nsplot.save(fig, str(out), f"forces_{solid}")
 
-    if (results / "data" / "centerline_u.csv").exists():
-        u, v = _csv(results / "data" / "centerline_u.csv"), _csv(results / "data" / "centerline_v.csv")
-        ref = _reference(mesh["case"], run["Re"])
+    if lines := centerlines(results, mesh, run):
+        (y, u), (x, v), ref = lines
         fig, (a, b) = plt.subplots(1, 2, figsize=(nsplot.TEXTWIDTH, 2.8), layout="constrained")
-        a.plot(u["u"], u["y"], "k", label="computed")
-        b.plot(v["x"], v["v"], "k", label="computed")
+        a.plot(u, y, "k", label="computed")
+        b.plot(x, v, "k", label="computed")
         if ref:
             a.plot(ref[0][:, 1], ref[0][:, 0], "o", mfc="none", color="tab:red", label="Ghia et al.")
             b.plot(ref[1][:, 0], ref[1][:, 1], "o", mfc="none", color="tab:red", label="Ghia et al.")
