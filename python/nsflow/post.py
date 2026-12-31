@@ -107,8 +107,9 @@ def figures(results: Path) -> Path:
             ax.plot(d["time"], d[key], color="k", linewidth=0.8)
             # Leave the impulsive start out of the scale.
             tail = d[key][len(d[key]) // 10:]
-            pad = 0.1 * np.ptp(tail) or 0.1
-            ax.set(ylabel=label, ylim=(tail.min() - pad, tail.max() + pad))
+            # A span below 0.02 is round-off or a steady value, not a signal.
+            mid, half = 0.5 * (tail.max() + tail.min()), max(0.6 * np.ptp(tail), 0.01)
+            ax.set(ylabel=label, ylim=(mid - half, mid + half))
         axes[1].set_xlabel("$t$")
         nsplot.save(fig, str(out), path.stem)
 
