@@ -1,0 +1,64 @@
+name: Online version
+
+# Builds the version that runs in a web page, tries it in a browser and, from
+# the default branch, publishes it to GitHub Pages.
+on:
+  push:
+    branches: [new_approach]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  EMSDK_VERSION: "7.0.5"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt playwright
+          .venv/bin/playwright install --with-deps chromium
+      - name: Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Build
+        run: |
+          ./ns build
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          .venv/bin/python web/build.py
+      - name: Try it in a browser
+        run: .venv/bin/python web/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: web/check-*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/new_approach'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

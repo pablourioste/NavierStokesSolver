@@ -1,0 +1,8 @@
+{
+  "name": "NavierStokesSolver",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y cmake g++ && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && ./ns build",
+  "postAttachCommand": "./ns view --port 8000 --no-browser",
+  "forwardPorts": [8000],
+  "portsAttributes": { "8000": { "label": "Viewer", "onAutoForward": "openBrowser" } }
+}

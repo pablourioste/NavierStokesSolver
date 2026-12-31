@@ -1,7 +1,33 @@
 # Outputs — What the Solver and the Plotters Write
 
-Results are organised by scenario, then by case. The **solver** writes
-`mesh/`, `fields/` and `data/`; the **plotters** write `figures/` and the
+## Results of `ns`
+
+```
+runs/<case>/<level>/            level = coarse, medium, fine, or zones
+├── mesh.json, mesh_report.json, case.toml, run.json
+├── results/
+│   ├── case.toml, mesh.json, run.json    exact inputs of this result
+│   ├── summary.json                      status, steps, change rate, divergence, monitor values
+│   ├── fields/                           pressure, u_velocity, v_velocity, temperature (.vtk)
+│   ├── frames/                           <step>.f32, the fields along the run
+│   ├── data/                             forces_<solid>.csv, centerline_u.csv, centerline_v.csv
+│   └── figures/                          speed, pressure, vorticity, temperature, forces, profiles
+└── study/                                three grids of ns study
+```
+
+`runs/` is ignored by git.
+
+A frame holds 32-bit little-endian floats, row by row from the south-west corner:
+pressure ($N \times M$), $u$ ($(N{+}1) \times M$), $v$ ($N \times (M{+}1)$) and,
+with energy, temperature ($N \times M$). Its time is the step times `dt` in
+`run.json`. `nsflow.fields.load_frame` reads one. `ns animate` adds
+`animation_<field>.gif`.
+
+## Stored validation results
+
+`output/` holds the results behind the validation tables, computed with the
+original driver (git tag `original-driver`). The driver wrote `mesh/`, `fields/`
+and `data/`; the scripts in [plotters/](../plotters/) write `figures/` and the
 summary CSVs.
 
 ```
@@ -32,15 +58,14 @@ output/
 │   ├── force_summary.csv           C_D, C_L, St, L_r and references per case      (plotter)
 │   ├── grid_study_Re40.csv         grid study at Re = 40 (Breuer only)
 │   └── grid_study/D20/             runs on the D/20 grid (Breuer only)
-├── verification/
-│   ├── data/convergence.csv        (operator_verify)
-│   └── figures/convergence_rates   (plotter)
-└── logs/                           console logs of tools/run_pending_cases.sh (git-ignored)
+└── verification/
+    ├── data/convergence.csv        (operator_verify)
+    └── figures/convergence_rates   (plotter)
 ```
 
-\* only for cases run with `tools/run_case.sh`.
+\* only for some cases.
 
-`figures/` folders and `output/logs/` are git-ignored (regenerated on
+`figures/` folders are git-ignored (regenerated on
 demand). Everything else in `output/` is committed, so the validation data
 is available without re-running. The figures used in the documentation are
 copied to [docs/figures/](figures/).
@@ -68,7 +93,7 @@ true location.
 The fields are those of the **last time step**: the steady solution for
 steady cases, an instantaneous snapshot for vortex-shedding cases.
 
-## 2. CSV files written by the solver
+## 2. CSV files in `output/`
 
 | File | Columns | Notes |
 |---|---|---|
@@ -93,5 +118,4 @@ steady cases, an instantaneous snapshot for vortex-shedding cases.
 Every figure is saved twice: `<name>.pdf` (vector, drawn at a 6.3 in text
 width with 9 pt Computer Modern, to include in LaTeX at `width=\textwidth`
 without rescaling) and `<name>.png` (300 dpi). What each plotter draws is
-listed in the scenario pages (§7 of each) and in
-[reference/code_map.md §3](reference/code_map.md#3-python-post-processing--plotters).
+listed in the scenario pages (§7 of each).

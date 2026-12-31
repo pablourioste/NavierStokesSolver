@@ -1,0 +1,49 @@
+# Square cylinder in a channel, uniform inflow.
+[domain]
+size = [3.125, 1.0]
+
+[[solid]]
+name = "cylinder"
+shape = "rect"
+min = [0.75, 0.4375]
+max = [0.875, 0.5625]
+
+[[boundary]]
+name = "inlet"
+side = "west"
+type = "inlet"
+velocity = [1.0, 0.0]
+
+[[boundary]]
+name = "outlet"
+side = "east"
+type = "outlet"
+
+[[boundary]]
+name = "wall_north"
+side = "north"
+type = "wall"
+
+[[boundary]]
+name = "wall_south"
+side = "south"
+type = "wall"
+
+[physics]
+Re = 150                       # based on the side of the cylinder
+length = 0.125
+velocity = 1.0
+
+# Original hand-tuned grid. Its size jump beside the cylinder is too large:
+# "ns mesh square_cylinder" reports it, and mode = "auto" avoids it.
+[mesh]
+mode = "zones"
+x = { edges = [0.0, 0.75, 0.875, 3.125], cells = [90, 40, 220], beta = [1.5, 0.0, -1.5] }
+y = { edges = [0.0, 0.4375, 0.5625, 1.0], cells = [110, 40, 110], beta = [1.5, 0.0, -1.5] }
+
+[time]
+dt = 1e-5
+max_steps = 200000
+
+[output]
+monitors = ["forces:cylinder", "strouhal"]

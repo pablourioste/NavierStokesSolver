@@ -15,25 +15,25 @@ classes, each owning one piece of the per-timestep pipeline.
  1. MomentumSolver::advance                  predictor, interior nodes only
        u* = u^n + dt·[3/2 R^n − 1/2 R^{n−1}],   R = ν∇²u − (u·∇)u   (AB2)
      │
- 2. MomentumSolver::applyBoundaryConditions  walls, inlet, outlet, obstacle on u*
+ 2. addBuoyancy                              energy only:  v* += dt·g·(θ^n − θ_ref)
      │
- 3. addBuoyancy                              DHC only:  v* += dt·Ra·Pr·θ^n
+ 3. MomentumSolver::applyBoundaryConditions  walls, inlets, solids on u*
      │
- 4. PressurePoissonSystem + CG / PCG         projection
+ 4. PressurePoissonSystem + MicPcg           projection
        b = −(ρ/dt)·(∇·u*)·V   →   solve A p = b   (A = −∇², SPD)
        u^{n+1} = u* − (dt/ρ)·∇p              interior nodes only
      │
- 5. MomentumSolver::applyBoundaryConditions  reset boundary nodes, refresh outlet
+ 5. MomentumSolver::applyBoundaryConditions  reset boundary nodes
      │
- 6. EnergySolver::advance                    DHC only:  θ^{n+1} = θ^n + dt·[∇²θ − ∇·(u^{n+1}θ)]  (AB2)
+ 6. EnergySolver::advance                    energy only:  θ^{n+1} = θ^n + dt·[∇²θ − ∇·(u^{n+1}θ)]  (AB2)
      │
- 7. ObstacleForces::computeForces            cylinder only:  C_D, C_L → forces.csv
+ 7. Monitor::record                          forces, if the case asks for them
      │
      ▼
- u^{n+1}, v^{n+1}, p^{n+1}, θ^{n+1}          every 100 steps: ‖Δu‖∞/dt vs ss_tol, NaN check
+ u^{n+1}, v^{n+1}, p^{n+1}, θ^{n+1}          every 100 steps: ‖Δu‖∞/dt vs steady_tol, NaN check
 ```
 
-- **Step 2 matters.** The pressure equation must see the prescribed
+- **Step 3 matters.** The pressure equation must see the prescribed
   boundary fluxes, not the predictor's values on boundary/obstacle nodes —
   see [boundary_conditions.md §8](boundary_conditions.md#8-when-the-conditions-are-applied-in-a-time-step).
 - **Order matters.** Buoyancy is injected into $v^*$ *after* the momentum
@@ -42,9 +42,9 @@ classes, each owning one piece of the per-timestep pipeline.
   energy equation is advanced *last*, using the already-corrected,
   divergence-free velocity — keeping scalar transport consistent with a
   solenoidal flow field.
-- This ordering is also why the DHC extension (steps 3 and 6) never had
+- This ordering is also why the DHC extension (steps 2 and 6) never had
   to modify `MomentumSolver` or `PressurePoissonSystem` — see §5.
-- Driving loop: [src/main.cpp:360-427](../../src/main.cpp#L360-L427). Where every
+- Driving loop: [src/core/Simulation.cpp](../../src/core/Simulation.cpp). Where every
   boundary condition is enforced: [boundary_conditions.md](boundary_conditions.md).
 
 ---
@@ -56,10 +56,10 @@ operators, each used by one or more solvers above:
 
 | Operator | Maps | Discretization | Class |
 |---|---|---|---|
-| Laplacian $\nabla^2$ | P → P | FVM, 2nd-order (2nd-order only on **uniform** meshes — see caveat below) | [`LaplaceOperator`](../../src/operators/LaplaceOperator.hpp) |
-| Gradient $\nabla$ | P → (U,V) | FD, 2nd-order centered | [`GradientOperator`](../../src/operators/GradientOperator.hpp) |
-| Divergence $\nabla\cdot$ | (U,V) → P | FVM, 2nd-order (outward-flux integration) | [`DivergenceOperator`](../../src/operators/DivergenceOperator.hpp) |
-| Diffusion $\nu\nabla^2$ | (U,V) → (U,V) | FD, 2nd-order + ghost-cell walls | [`DiffusionOperator`](../../src/operators/DiffusionOperator.hpp) |
+| Laplacian $\nabla^2$ | P → P | FVM, 2nd-order (2nd-order only on **uniform** meshes — see caveat below) | [`LaplaceOperator`](../../src/core/operators/LaplaceOperator.hpp) |
+| Gradient $\nabla$ | P → (U,V) | FD, 2nd-order centered | [`GradientOperator`](../../src/core/operators/GradientOperator.hpp) |
+| Divergence $\nabla\cdot$ | (U,V) → P | FVM, 2nd-order (outward-flux integration) | [`DivergenceOperator`](../../src/core/operators/DivergenceOperator.hpp) |
+| Diffusion $\nu\nabla^2$ | (U,V) → (U,V) | FD, 2nd-order + ghost-cell walls | [`DiffusionOperator`](../../src/core/operators/DiffusionOperator.hpp) |
 
 - `GradientOperator` and `DivergenceOperator` are purely geometric — no
   `dt`/`ρ` factors. `PressurePoissonSystem` applies those factors itself
@@ -74,28 +74,26 @@ operators, each used by one or more solvers above:
   `output/verification/data/convergence.csv` into
   `output/verification/figures/convergence_rates.{pdf,png}`, expecting a
   slope of ≈2.0 (2nd order) in log-log error-vs-$h$ plots.
-- **Known limitation (stretched meshes):** on a **non-uniform** (stretched)
-  mesh, `LaplaceOperator`'s stencil `a_E = Se/(x[i+1]-x[i])` degrades to
-  **first-order** accuracy (measured rate ≈1.0 instead of ≈2.0 — see
-  [operators_verification.md](../reference/operators_verification.md), Suite 10). The fix (using `2/(h_e+h_w)` instead
-  of `1/dx`) is identified but not yet applied to the production stencil —
-  worth knowing before trusting convergence-order claims on highly stretched
-  production grids.
+- **Stretched meshes:** the truncation error of the Laplacian alone is
+  first order there (Suite 10 of
+  [operators_verification.md](../reference/operators_verification.md)), but the
+  computed flow keeps second order. The stencil must stay as it is: see
+  [mesh.md §4](mesh.md#4-mesh-stretching-refinement).
 
 ---
 
 ## 2. `MomentumSolver`: the predictor step
 
-[src/MomentumSolver.hpp](../../src/MomentumSolver.hpp) /
-[.cpp](../../src/MomentumSolver.cpp) — implements
+[src/core/MomentumSolver.hpp](../../src/core/MomentumSolver.hpp) /
+[.cpp](../../src/core/MomentumSolver.cpp) — implements
 $u^* = u^n + \Delta t\,[\nu\nabla^2 u - (u\cdot\nabla)u]$ (and the `v`
 analogue).
 
-- **Construction** ([MomentumSolver.cpp:58](../../src/MomentumSolver.cpp#L58)):
-  reads the wall boundary data once and derives the four ghost values used by
+- **Construction** ([MomentumSolver.cpp](../../src/core/MomentumSolver.cpp)):
+  reads the wall boundary data once and derives the ghosts used by
   every wall-adjacent stencil for the rest of the run
-  (`u_ghost_north/south`, `v_ghost_west/east`) via `ghostValue`/`extractGhost`
-  ([MomentumSolver.cpp:26-53](../../src/MomentumSolver.cpp#L26-L53)). A
+  (`u_ghost_north/south`, `v_ghost_west/east`), node by node, via
+  [`wall_ghosts`](../../src/core/mesh/WallGhost.hpp). A
   `DiffusionOperator` is constructed with these same ghosts and owned as a
   member, so the diffusive part of the stencil is never duplicated.
 - **Diffusion:** delegated entirely to `DiffusionOperator` (§1) — 2nd-order
@@ -105,15 +103,14 @@ analogue).
   `ConvectionScheme::CDS` (central, 2nd order, can oscillate at high cell
   Peclet number) or `ConvectionScheme::UPWIND` (1st order, more diffusive but
   unconditionally stable with respect to convection).
-- **`uRHS`/`vRHS`** ([MomentumSolver.cpp:156](../../src/MomentumSolver.cpp#L156),
-  [:257](../../src/MomentumSolver.cpp#L257)): compute diffusion − convection
+- **`uRHS`/`vRHS`** ([MomentumSolver.cpp](../../src/core/MomentumSolver.cpp)): compute diffusion − convection
   at one interior node; only interior nodes are updated by `advance` —
   boundary nodes retain their prescribed values.
-- **Time advance** ([MomentumSolver.cpp:359](../../src/MomentumSolver.cpp#L359)):
+- **Time advance** ([MomentumSolver.cpp](../../src/core/MomentumSolver.cpp)):
   Adams–Bashforth 2, falling back to Euler on the very first call (no
   previous-step RHS buffer yet) — see [equations.md §4](equations.md#4-time-integration).
   Nodes on or inside an immersed obstacle are skipped.
-- **`applyBoundaryConditions`** ([MomentumSolver.cpp:84](../../src/MomentumSolver.cpp#L84))
+- **`applyBoundaryConditions`** ([MomentumSolver.cpp](../../src/core/MomentumSolver.cpp))
   is called once before the first `advance()`, then twice per step: right
   after `advance()` (so the pressure equation sees the prescribed boundary
   fluxes) and after the projection. What it sets on each side is listed in
@@ -123,39 +120,38 @@ analogue).
 
 ## 3. `PressurePoissonSystem`: the elliptic constraint
 
-[src/PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp) /
-[.cpp](../../src/PressurePoissonSystem.cpp) — assembles and solves
+[src/core/PressurePoissonSystem.hpp](../../src/core/PressurePoissonSystem.hpp) /
+[.cpp](../../src/core/PressurePoissonSystem.cpp) — assembles and solves
 $\nabla^2 p = (\rho/\Delta t)\nabla\cdot u^*$, then projects.
 
 Per-step usage (also see §0 diagram):
 ```cpp
-poisson.setVelocityFields(u_star, v_star);
-auto b = poisson.computeRHS(dt, rho);
-if (!is_cylinder) b[0] = 0.0;                 // keep pinned row consistent
-p_sol = is_cylinder ? PCG_solver.solve(A, b, p_sol)   // warm-started, see §4
-                    : CG_solver.solve(A, b, p_sol);
-poisson.projectVelocity(p_sol, dt, rho, u_star, v_star);
+poisson.setVelocityFields(u, v);
+Vector b = poisson.computeRHS(dt, rho);
+if (!has_outlet) b[first_fluid_cell] = 0.0;   // keep the pinned row consistent
+p = mic->solve(b, p);                         // warm-started, see §4
+poisson.projectVelocity(p, dt, rho, u, v);
 ```
 
-- **`assembleMatrix`** ([PressurePoissonSystem.cpp:105](../../src/PressurePoissonSystem.cpp#L105)):
+- **`assembleMatrix`** ([PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp)):
   builds the discrete Laplacian as a list of `Triplet{row, col, value}`
   (Eigen-compatible layout, see the comment in
-  [PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp)), delegating
+  [PressurePoissonSystem.hpp](../../src/core/PressurePoissonSystem.hpp)), delegating
   the actual FVM stencil to `LaplaceOperator` (§1). Built **once** per case
   (the matrix doesn't change — only the RHS does, every step).
 - **Singular system / pinning**
-  ([PressurePoissonSystem.cpp:119](../../src/PressurePoissonSystem.cpp#L119)):
+  ([PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp)):
   with homogeneous Neumann conditions on every wall (a closed cavity has no
   pressure outlet), the discrete Laplacian is singular — constant pressure
   solves $\nabla^2 p = 0$ trivially, so the matrix has a 1D null space.
-  `pinReferencePressure` regularizes this by forcing row **and column** 0 to
-  the identity (`p[0] = 0`), not just the diagonal — zeroing only the
-  diagonal would leave the matrix inconsistent with a zeroed RHS and was a
+  `pinReference` regularizes this by forcing row **and column** of the first
+  fluid cell to the identity (`p = 0` there), not just the diagonal: zeroing only
+  the diagonal would leave the matrix inconsistent with a zeroed RHS and was a
   real bug fixed during development (see
-  [development_log.md](../reference/development_log.md)). The cylinder
-  scenarios do not pin: their Dirichlet outlet row already fixes the constant
+  [development_log.md](../reference/development_log.md)). A case with an outlet is
+  not pinned: the outlet already fixes the constant
   ([boundary_conditions.md §5](boundary_conditions.md#5-pressure)).
-- **`computeRHS`** ([PressurePoissonSystem.cpp:147](../../src/PressurePoissonSystem.cpp#L147)):
+- **`computeRHS`** ([PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp)):
   integrates the predictor's divergence over each cell by outward-normal
   flux summation (FVM), reusing the same staggered index mapping as `mesh.md §2`:
   $$
@@ -163,7 +159,7 @@ poisson.projectVelocity(p_sol, dt, rho, u_star, v_star);
   $$
   The minus sign matches the positive-definite matrix ($A\,p \approx -V\nabla^2 p$),
   so $A\,p = b$ is the discrete form of $\nabla^2 p = (\rho/\Delta t)\,\nabla\cdot\mathbf{u}^*$.
-- **`projectVelocity`** ([PressurePoissonSystem.cpp:190](../../src/PressurePoissonSystem.cpp#L190)):
+- **`projectVelocity`** ([PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp)):
   applies the correction
   $u_{next} = u^* - (\Delta t/\rho)(p_E - p_W)/\text{dist}_{EW}$ (and the `v`
   analogue) at interior velocity nodes only; boundary nodes are left
@@ -173,34 +169,21 @@ poisson.projectVelocity(p_sol, dt, rho, u_star, v_star);
 
 ## 4. The linear solver: warm-started Conjugate Gradient
 
-- `CG` (in [src/solver/sparse/](../../src/solver/sparse/solver_class_sparse.hpp))
-  solves the symmetric positive-definite system `A·p = b` built above.
-  SPD is guaranteed by construction (`LaplaceOperator`'s FVM stencil
-  produces a symmetric, diagonally-dominant-after-pinning matrix), so CG
-  converges without needing a general-purpose (non-SPD) solver.
-- **Warm start:** `CG_solver.solve(A, b, p_sol)` is called with the
-  **previous time step's pressure solution** as the initial guess, every
-  step. Since the pressure field typically changes only slightly from one
-  step to the next (especially near steady state), this drastically reduces
-  the number of CG iterations needed per step compared to starting from
-  zero — this is a deliberate performance choice.
+- [`MicPcg`](../../src/core/linear/MicPcg.hpp) solves the symmetric
+  positive-definite system `A·p = b` built above: Conjugate Gradient with a
+  modified incomplete Cholesky preconditioner, serial.
+- **Warm start:** the initial guess is the pressure of the **previous time
+  step**. It changes little from one step to the next, which cuts the number of
+  iterations.
 - `CSRMatrix::fromTriplets` converts the assembled triplets into
-  compressed-sparse-row storage once per case, used by every `multiply(A,v)`
-  inside CG for the remainder of that run.
-- **Which solver runs:** plain `CG` for the two cavities (serial); `PCG`
-  (Jacobi-preconditioned CG, OpenMP-parallel, threads set by
-  `OMP_NUM_THREADS`) for the cylinder scenarios, whose stretched meshes make
-  the matrix much worse conditioned. Selected in
-  [main.cpp:385-386](../../src/main.cpp#L385-L386).
-- **Stopping criterion** (both): $\lVert r\rVert_2 < 10^{-6}\lVert b\rVert_2$,
-  at most $\max(200, 5\sqrt{n})$ iterations
-  ([solver_sparse.cpp:195](../../src/solver/sparse/solver_sparse.cpp#L195),
-  [:293](../../src/solver/sparse/solver_sparse.cpp#L293)). If the cap is
-  reached a `CG WARNING`/`PCG WARNING` is printed and the time step continues
-  with the current iterate; `tools/run_case.sh` filters the PCG warnings out
-  of the stored log.
-- `GS`, `SOR` and `Jacobi` exist in the same file for experimentation and
-  are not used by the time loop.
+  compressed-sparse-row storage once per run.
+- Steps whose pressure solve hits the iteration cap are counted in
+  `summary.json` (`unconverged_pressure_solves`).
+- Plain `CG` and Jacobi-preconditioned `PCG`
+  ([Solvers.cpp](../../src/core/linear/Solvers.cpp)) are the solvers of the
+  original driver, which computed the validated runs. They stop at
+  $\lVert r\rVert_2 < 10^{-6}\lVert b\rVert_2$ and remain so that the
+  regression tests can reproduce those results.
 
 ---
 
@@ -210,12 +193,12 @@ This pair is the template for **extending** the solver with any new
 advected/diffused scalar without touching the momentum/pressure core — worth
 reading even if you don't care about heat transfer specifically.
 
-- **[`EnergySolver`](../../src/EnergySolver.hpp)** mirrors `MomentumSolver`'s
+- **[`EnergySolver`](../../src/core/EnergySolver.hpp)** mirrors `MomentumSolver`'s
   structure almost line for line, but for a scalar living on the **pressure**
   grid (cell-centered, like $p$) rather than on a velocity face:
-  - Construction ([EnergySolver.cpp:17](../../src/EnergySolver.cpp#L17)):
+  - Construction ([EnergySolver.cpp](../../src/core/EnergySolver.cpp)):
     reads per-wall temperature BC type/value from `pMesh.bound_*_T`.
-  - Convective flux ([`tRHS`](../../src/EnergySolver.cpp#L48)): because
+  - Convective flux ([`tRHS`](../../src/core/EnergySolver.cpp)): because
     $\theta$ sits on P and the staggered velocities already sit exactly on P's
     faces, the face-normal velocity needed for the flux requires **no
     interpolation** — `u[uIdx(i+1,j)]` is already the east-face velocity of
@@ -224,9 +207,9 @@ reading even if you don't care about heat transfer specifically.
   - Diffusive term: 2nd-order FD with the same ghost-cell image method as
     `DiffusionOperator` (§1), but with isothermal/adiabatic ghost formulas
     instead of velocity ones (see [boundary_conditions.md §6](boundary_conditions.md#6-temperature-dhc-only)).
-  - Time advance ([`advance`](../../src/EnergySolver.cpp#L118)): identical AB2
+  - Time advance ([`advance`](../../src/core/EnergySolver.cpp)): identical AB2
     scheme and Euler-start fallback as `MomentumSolver::advance`.
-- **[`Buoyancy.hpp`](../../src/Buoyancy.hpp)** (`addBuoyancy`, header-only):
+- **[`Buoyancy.hpp`](../../src/core/Buoyancy.hpp)** (`addBuoyancy`, header-only):
   a free function, not a class — called explicitly from the time loop between
   the momentum predictor and the pressure solve (§0). It:
   1. Linearly interpolates $\theta$ (on P) to each interior V-node (between
@@ -257,7 +240,7 @@ reading even if you don't care about heat transfer specifically.
   $\Delta t \lesssim h_{\min}^2/(8\,\max(\nu,\alpha))$ and
   $\Delta t \lesssim h_{\min}/|\mathbf{u}|_{\max}$.
 - Lid-driven cavity and cylinder: $\nu = 1/Re$ is small, `dt ~ 1e-3` is
-  stable on the shipped grids (except $Re = 100$ on the 120×120 cavity grid,
+  stable on the grids used here (except $Re = 100$ on the 120×120 cavity grid,
   which needs `dt = 3e-4`).
 - Differentially heated cavity: $\nu = Pr$ and $\alpha = 1$ are $O(1)$, so
   `dt ~ 1e-5` or smaller is needed — the lid-cavity `dt` diverges to NaN
@@ -268,20 +251,13 @@ reading even if you don't care about heat transfer specifically.
 
 ## 7. The immersed solid obstacle (Square Cylinder scenario)
 
-How an interior solid obstacle is bolted onto the same core solver used by
-the two closed-cavity scenarios, without rewriting the mesh generator or the
-per-timestep pipeline in §0.
+How interior solids fit into the same core and the same time step (§0).
 
-- **Marking solid cells**: `MeshConfig::mark_solid_block(pMesh, x0, x1, y0, y1)`
-  ([src/mesh/MeshGenerator.cpp](../../src/mesh/MeshGenerator.cpp)) runs once,
-  right after `build_connectivity(pMesh)` and before the pressure matrix is
-  assembled. It snaps the requested bounds to the nearest existing mesh face
-  (so the obstacle boundary coincides exactly with P-cell faces), flags every
-  P-cell inside as `is_solid`, and re-derives `bc_east/west/north/south` (and
-  `n_east/...= -1`) at every fluid/solid interface — **the exact same
-  mechanism `build_connectivity` already uses for the outer domain edge**,
-  just triggered by an interior condition instead of a grid-extreme index.
-  Never called for Lid-Driven Cavity or DHC.
+- **Marking solid cells**: `load_case` flags the cells of each solid as
+  `is_solid`, with its `solid_id`. `close_solid_interfaces`
+  ([Grid.cpp](../../src/core/mesh/Grid.cpp)) then sets the boundary flags at every
+  fluid/solid interface, as at the edge of the domain. The mesher has already put
+  a grid line on every edge of the solid.
 - **Pressure**: `LaplaceOperator` already looped per-cell checking `bc_*`
   flags to decide whether to add a neighbor's contribution — a solid cell
   only needed a 2-line early return (trivial identity row, decoupling its
@@ -294,33 +270,20 @@ per-timestep pipeline in §0.
   extent to decide between reading a real neighbor or using the wall
   ghost-image formula. Extending this to an *interior* obstacle required a
   shared helper,
-  [`src/mesh/ObstacleMask.hpp`](../../src/mesh/ObstacleMask.hpp)
+  [`src/core/mesh/ObstacleMask.hpp`](../../src/core/mesh/ObstacleMask.hpp)
   (`uNodeBlocked`/`vNodeBlocked`/`uNodeOnObstacleSurface`/`vNodeOnObstacleSurface`),
   queried at every neighbor lookup: if a U/V neighbor falls strictly inside
   the solid block, the stencil now falls into the *same* ghost-image branch
-  already used for outer walls, just referencing the obstacle's snapped face
-  coordinate (`pMesh.obstacle_xmin/xmax/ymin/ymax`) instead of
-  `uMesh_.yvc[0]`/`[M]`. For LDC/DHC, `is_solid` is never true anywhere, so
-  every one of these new branches is dead code and the stencils are
-  byte-identical to before.
+  already used for outer walls, just referencing the face between the
+  two cells instead of the edge of the domain. Without solids every one of these
+  branches is inactive.
 - **Obstacle-surface velocity nodes**: `MomentumSolver::applyBoundaryConditions`
   gained a second pass, zeroing any U/V node that sits exactly on the
   fluid/solid interface (no-penetration) — same treatment as the outer-wall
   boundary nodes, just driven by `uNodeOnObstacleSurface`/`vNodeOnObstacleSurface`
   instead of a fixed index.
-- **Inlet/outlet**: see
-  [boundary_conditions.md](boundary_conditions.md) for how the
-  `INLET`/`INLET_PARABOLIC`/`OUTLET` boundary types are handled — including a
-  bug fixed along the way: `ghostValue(INLET, faceVal)` previously returned
-  the prescribed *normal* inflow speed as a *tangential* ghost value, which
-  would have corrupted the cross-stencil at an inlet.
-- **Linear solver choice**: the near-obstacle mesh's high cell aspect ratio
-  raises the pressure Laplacian's condition number enough that plain CG
-  oscillates without converging in the iteration budget that works fine for
-  LDC/DHC's milder meshes — this scenario uses Jacobi-preconditioned CG
-  (`PCG`) instead, selected in `main.cpp` by scenario. LDC/DHC are
-  unaffected (still plain `CG`).
-- **Forces**: [`ObstacleForces`](../../src/postprocessing/ObstacleForces.hpp)
+- **Inlet/outlet**: see [boundary_conditions.md](boundary_conditions.md).
+- **Forces**: [`ObstacleForces`](../../src/monitors/ObstacleForces.hpp)
   surface-integrates pressure and viscous shear over the obstacle's 4 flat
   faces using the fluid-side cell values (never the solid cell's pinned,
   physically meaningless pressure) into `Cd`/`Cl`.
@@ -355,7 +318,7 @@ Three numerical constraints follow from the current design (§6):
 - The stiff source and destruction terms of $k$–$\omega$ need a point-implicit
   treatment to keep $k,\omega>0$.
 - Wall-resolved models require $y^+\lesssim 1$, which the existing `sinh`
-  stretching can provide, but the Laplacian is only first order on such grids
+  stretching can provide, and the flow keeps second order on such grids
   (see [mesh.md](mesh.md)). Spalart–Allmaras and SST also need the wall
   distance field.
 
@@ -372,14 +335,14 @@ require a spanwise direction, i.e. a 3D extension of the mesh and operators.
 
 | Piece | Header | Implementation |
 |---|---|---|
-| Mesh generation | [src/mesh/Mesh_config.h](../../src/mesh/Mesh_config.h) | [src/mesh/MeshGenerator.cpp](../../src/mesh/MeshGenerator.cpp) |
-| Operators | `src/operators/*.hpp` | `src/operators/*.cpp` |
-| Momentum predictor | [src/MomentumSolver.hpp](../../src/MomentumSolver.hpp) | [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp) |
-| Pressure / projection | [src/PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp) | [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp) |
-| Linear solver | [src/solver/sparse/solver_class_sparse.hpp](../../src/solver/sparse/solver_class_sparse.hpp) | [src/solver/sparse/solver_sparse.cpp](../../src/solver/sparse/solver_sparse.cpp) |
-| Energy equation | [src/EnergySolver.hpp](../../src/EnergySolver.hpp) | [src/EnergySolver.cpp](../../src/EnergySolver.cpp) |
-| Buoyancy coupling | [src/Buoyancy.hpp](../../src/Buoyancy.hpp) | header-only |
-| Obstacle-mask helpers | [src/mesh/ObstacleMask.hpp](../../src/mesh/ObstacleMask.hpp) | header-only |
-| Drag/lift/Strouhal | [src/postprocessing/ObstacleForces.hpp](../../src/postprocessing/ObstacleForces.hpp) | [src/postprocessing/ObstacleForces.cpp](../../src/postprocessing/ObstacleForces.cpp) |
-| Main driver / time loop | — | [src/main.cpp](../../src/main.cpp) |
+| Mesh generation | [src/core/mesh/Grid.hpp](../../src/core/mesh/Grid.hpp) | [src/core/mesh/Grid.cpp](../../src/core/mesh/Grid.cpp) |
+| Operators | `src/core/operators/*.hpp` | `src/core/operators/*.cpp` |
+| Momentum predictor | [src/core/MomentumSolver.hpp](../../src/core/MomentumSolver.hpp) | [src/core/MomentumSolver.cpp](../../src/core/MomentumSolver.cpp) |
+| Pressure / projection | [src/core/PressurePoissonSystem.hpp](../../src/core/PressurePoissonSystem.hpp) | [src/core/PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp) |
+| Linear solver | [src/core/linear/Solvers.hpp](../../src/core/linear/Solvers.hpp) | [src/core/linear/Solvers.cpp](../../src/core/linear/Solvers.cpp) |
+| Energy equation | [src/core/EnergySolver.hpp](../../src/core/EnergySolver.hpp) | [src/core/EnergySolver.cpp](../../src/core/EnergySolver.cpp) |
+| Buoyancy coupling | [src/core/Buoyancy.hpp](../../src/core/Buoyancy.hpp) | header-only |
+| Obstacle-mask helpers | [src/core/mesh/ObstacleMask.hpp](../../src/core/mesh/ObstacleMask.hpp) | header-only |
+| Drag/lift/Strouhal | [src/monitors/ObstacleForces.hpp](../../src/monitors/ObstacleForces.hpp) | [src/monitors/ObstacleForces.cpp](../../src/monitors/ObstacleForces.cpp) |
+| Time loop | [Simulation.hpp](../../src/core/Simulation.hpp) | [src/core/Simulation.cpp](../../src/core/Simulation.cpp) |
 | Operator verification (MMS) | — | [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp) |

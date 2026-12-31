@@ -33,11 +33,12 @@ The solver builds **three separate logical grids** from one set of face
 coordinates, all sharing the same physical domain:
 
 ```cpp
-GridData pMesh = myConfig.generate_mesh();        // pressure / temperature
-GridData uMesh = myConfig.generate_u_mesh(pMesh);  // u-velocity
-GridData vMesh = myConfig.generate_v_mesh(pMesh);  // v-velocity
+GridData p = pressure_grid(x_faces, y_faces, depth);   // pressure / temperature
+GridData u = u_grid(p, depth, original_positions);     // u-velocity
+GridData v = v_grid(p, depth, original_positions);     // v-velocity
 ```
-([src/main.cpp:153-155](../../src/main.cpp#L153-L155))
+([Grid.hpp](../../src/core/mesh/Grid.hpp)). The face coordinates come from
+`mesh.json`, written by the mesher.
 
 | Grid | Lives at | Size (N×M pressure cells) | Role |
 |---|---|---|---|
@@ -45,15 +46,12 @@ GridData vMesh = myConfig.generate_v_mesh(pMesh);  // v-velocity
 | `uMesh` | vertical (east/west) faces | $(N{+}1) \times M$ | $u$-velocity |
 | `vMesh` | horizontal (north/south) faces | $N \times (M{+}1)$ | $v$-velocity |
 
-- **`uMesh` construction**
-  ([src/mesh/MeshGenerator.cpp:333-389](../../src/mesh/MeshGenerator.cpp#L333-L389)):
-  shares `pMesh`'s Y faces exactly, and places U-cell boundaries at the
-  **centers** of the P cells in X — so U node $k$ sits exactly on the shared
-  face between P cells $(k-1)$ and $k$. This is what makes the staggering
-  exact and consistent: no extra interpolation is needed to know where a U
-  node lies relative to its neighboring P cells.
-- **`vMesh` construction** is the symmetric analogue in Y
-  ([src/mesh/MeshGenerator.cpp:391+](../../src/mesh/MeshGenerator.cpp#L391)).
+- **`u_grid`** shares the Y faces of the pressure grid and places U-cell
+  boundaries at the **centres** of the P cells in X. U node $k$ sits exactly on
+  the face between P cells $(k-1)$ and $k$, so no interpolation is needed to know
+  where it lies relative to its neighbours. With `original_positions` it sits at
+  the centre of its own cell, as in the original driver.
+- **`v_grid`** is the symmetric analogue in Y.
 
 ### Indexing convention (used identically in every solver class)
 
@@ -67,9 +65,9 @@ vIdx(i, l) = (l-1)*N_cells_x + (i-1)     // V node  (i=1..N,   l=1..M+1)
 ```
 
 - Appears verbatim and consistently in
-  [PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp),
-  [MomentumSolver.hpp](../../src/MomentumSolver.hpp), and
-  [EnergySolver.hpp](../../src/EnergySolver.hpp) — this shared convention is
+  [PressurePoissonSystem.hpp](../../src/core/PressurePoissonSystem.hpp),
+  [MomentumSolver.hpp](../../src/core/MomentumSolver.hpp), and
+  [EnergySolver.hpp](../../src/core/EnergySolver.hpp) — this shared convention is
   what lets all the solver pieces address the same physical location
   consistently without passing coordinates around.
 - Staggered face mapping for a P cell $(i,j)$:
@@ -80,17 +78,17 @@ vIdx(i, l) = (l-1)*N_cells_x + (i-1)     // V node  (i=1..N,   l=1..M+1)
 
 ## 3. Geometric data stored per cell
 
-`generate_mesh()` computes and stores, for every cell
-([src/mesh/MeshGenerator.cpp:152-260](../../src/mesh/MeshGenerator.cpp#L152-L260)):
+`pressure_grid` computes and stores, for every cell
+([Grid.cpp](../../src/core/mesh/Grid.cpp)):
 
 - `xvc[i]`, `yvc[j]` — **face** coordinates (cell boundaries).
 - `x[i]`, `y[j]` — cell **centroids**, including one layer of **ghost
   cells** (index 0 and N+1 / M+1) mirrored just outside the domain, used by
   the ghost-cell image method (see [boundary_conditions.md §4](boundary_conditions.md#4-velocity-tangential-component-ghost-cell-image-method)).
-- `Se, Sw, Sn, Ss` — face **areas** (`Δy·W_depth` for E/W faces, `Δx·W_depth`
-  for N/S faces) — the depth `W_depth` makes a "2D" simulation a true 3D
+- `Se, Sw, Sn, Ss` — face **areas** (`Δy·depth` for E/W faces, `Δx·depth`
+  for N/S faces) — the depth `depth` makes a "2D" simulation a true 3D
   finite-volume problem with one cell in the third direction.
-- `V` — cell **volume** (`Δx·Δy·W_depth`).
+- `V` — cell **volume** (`Δx·Δy·depth`).
 
 These fields are **the contract** between the mesh and every operator/solver:
 `DiffusionOperator`, `GradientOperator`, `DivergenceOperator`,
@@ -101,9 +99,10 @@ from `GridData` rather than recomputing geometry themselves.
 
 ## 4. Mesh stretching (refinement)
 
-Refinement towards walls (where gradients/boundary layers are steepest) is
-done with a `sinh`-based mapping in
-[`generate_stretched_coords`](../../src/mesh/MeshGenerator.cpp#L79):
+By default (`mode = "auto"`) the mesher sizes the cells from the physics and lets
+them grow away from every wall: see [../meshing.md](../meshing.md#mesh-settings).
+A hand-tuned grid (`mode = "zones"`) uses a `sinh`-based mapping in each zone, in
+[zones.py](../../python/nsflow/meshing/zones.py):
 
 - **Uniform case:** if $|\beta| < 10^{-6}$, cells are evenly spaced,
   $\Delta x = L/N$.
@@ -122,114 +121,64 @@ done with a `sinh`-based mapping in
 - Larger $|\beta|$ concentrates more cells near the focus point. In the
   differentially heated cavity this lets the mesh resolve the thin thermal
   boundary layers at the hot/cold walls, where the Nusselt number is measured.
-- Each of `beta_x_west`, `beta_x_center`, `beta_x_east`, `beta_y_south`,
-  `beta_y_center`, `beta_y_north` (`input/<scenario>/stretch.txt`) controls
-  the stretching of **one zone** (§5), and refines towards **one end** of
-  that zone only (the end chosen by the sign of $\beta$).
+- Each value of `beta` controls **one zone** (§5) and refines towards **one end**
+  of that zone only, chosen by its sign.
 
-> **Single-zone cavities refine towards one corner only.** The two cavity
-> scenarios use a single zone (west in $x$, south in $y$), so only
-> `beta_x_west` and `beta_y_south` act; `beta_x_east`/`beta_y_north` have no
-> effect because those zones have no cells. With the shipped
-> $\beta = +0.8$ the 120×120 grid is refined towards $x = L$ and $y = H$
-> only: cell size goes from $h = 0.0144$ at the west/south walls to
-> $h = 0.0056$ at the east wall and under the lid. Refining both walls of a
-> cavity would need a second zone (see §5).
+> **The two cavity cases refine towards one corner only.** They use a single zone
+> per direction with $\beta = +0.8$, so the 120×120 grid is refined towards
+> $x = L$ and $y = H$: $h = 0.0144$ at the west and south walls, and $h = 0.0056$
+> at the east wall and under the lid. Refining both walls needs a second zone or
+> `mode = "auto"`.
 
-> **Known accuracy caveat:** `LaplaceOperator`'s current FVM stencil uses
-> `a_E = Se / (x[i+1] - x[i])`, which is only first-order accurate when the
-> mesh is non-uniform (stretched) — confirmed by the MMS convergence test
-> ("Suite 10" in [operators_verification.md](../reference/operators_verification.md)), which
-> measures rate ≈ 1.0 instead of the ≈ 2.0 achieved on uniform grids. The fix
-> (replacing `1/dx` with `2/(h_e+h_w)` in the stencil) is known but not yet
-> applied — see [solver.md §3](solver.md#3-pressurepoissonsystem-the-elliptic-constraint)
-> for the implication on production runs.
+> **Accuracy on stretched grids.** On its own, the `LaplaceOperator` stencil
+> `a_E = Se / (x[i+1] - x[i])` has a first-order truncation error on a
+> non-uniform mesh (rate ≈ 1.0 in "Suite 10" of
+> [operators_verification.md](../reference/operators_verification.md)). The computed
+> flow does not lose its order. A grid study of the lid-driven cavity at
+> $Re = 100$ with $\beta = 0.8$ (27², 40², 60² cells) gives observed orders of
+> 1.9 to 2.5 for the kinetic energy and the mid-plane extrema.
+>
+> **Do not replace the coefficient with `2/(h_e+h_w)`.** The present stencil is
+> exactly the discrete divergence of the discrete gradient. That identity is what
+> makes the projected velocity divergence-free; changing only the Laplacian
+> would break it.
 
 ---
 
-## 5. Zones: the domain is split into a 3×3 grid of regions
+## 5. Zones: the domain is split into regions
 
-- The domain is partitioned in X into **west / center / east** zones and in Y
-  into **south / center / north** zones, each stretched independently and
-  then merged into one set of global face coordinates
-  ([src/mesh/MeshGenerator.cpp:191-237](../../src/mesh/MeshGenerator.cpp#L191-L237)).
-- Zone extents and their input keys:
+With `mode = "zones"` each direction is split at the positions given in `edges`.
+Zone $k$ has `cells[k]` cells and stretching `beta[k]`, and there can be any
+number of them:
 
-  | Direction | Zone | Extent | Cells | Stretching |
-  |---|---|---|---|---|
-  | $x$ | west | $[0,\ x_{NW}]$ | `N_cells_west` | `beta_x_west` |
-  | $x$ | center | $[x_{NW},\ x_{NE}]$ | `N_cells_center` | `beta_x_center` |
-  | $x$ | east | $[x_{NE},\ L]$ | `N_cells_east` | `beta_x_east` |
-  | $y$ | south | $[0,\ y_{SW}]$ | **`M_cells_west`** | `beta_y_south` |
-  | $y$ | center | $[y_{SW},\ y_{NW}]$ | `M_cells_center` | `beta_y_center` |
-  | $y$ | north | $[y_{NW},\ H]$ | **`M_cells_east`** | `beta_y_north` |
+```toml
+x = { edges = [0.0, 1.5, 1.625, 6.25], cells = [52, 16, 140], beta = [1.6, 0.0, -1.7] }
+```
 
-  Note the naming: the $y$ cell counts reuse the `west/center/east` suffixes,
-  so `M_cells_west` is the **south** zone and `M_cells_east` the **north**
-  zone. `node_SE` is read but not used by the generator.
-- Zone boundaries are set by four corner nodes in
-  `input/<scenario>/data.txt` (e.g. [the lid-driven cavity's](../../input/lid_driven_cavity/data.txt)): `node_NW`, `node_NE`, `node_SW`,
-  `node_SE`.
-- **For the two closed-cavity scenarios** (lid-driven cavity, differentially
-  heated cavity), the corner nodes are placed at the domain corners and
-  `center`/`east` zone cell counts are set to 0 in `stretch.txt`, which
-  collapses the partition to a **single** west/south block covering the whole
-  domain — i.e. a plain rectangular cavity, just built through a more general
-  3-zone machinery.
-- **For the Square Cylinder scenario**, the corner nodes are placed so the
-  **center zone in both X and Y exactly matches the solid obstacle
-  footprint** — this is purely a mesh-density choice (concentrating cells
-  around the obstacle via `beta_x_center`/`beta_y_center`). The actual
-  fluid/solid masking is a separate mechanism:
-  `MeshConfig::mark_solid_block()` flags P-cells by centroid position
-  *after* the mesh and connectivity already exist (see
-  [solver.md](solver.md) and
-  [../scenarios/square_cylinder.md](../scenarios/square_cylinder.md)) — the
-  zone system only shapes mesh density, it does not by itself remove cells
-  from the fluid domain.
+Every edge of a solid, and every division between boundaries, must be a grid
+line. In the cylinder cases the centre zone is exactly the solid, which also
+concentrates cells around it. Zones only set the cell density: the cells inside a
+solid are flagged separately, from the `[[solid]]` entries.
 
 ---
 
 ## 6. Connectivity and boundary definition
 
-- [`build_connectivity`](../../src/mesh/MeshGenerator.cpp#L448) builds, for
-  every cell, its East/West/North/South neighbor id (or `-1` with a boundary
-  flag set if the cell touches a domain edge). Used mainly for inspection
-  and future general-stencil needs; the production solvers address
-  neighbors directly via the `pIdx`/`uIdx`/`vIdx` formulas in §2 rather than
-  walking this table.
-- [`define_boundaries`](../../src/mesh/MeshGenerator.cpp#L996) reads
-  `input/<scenario>/boundaries.txt` (e.g. [the lid-driven cavity's](../../input/lid_driven_cavity/boundaries.txt)) and populates
-  `mesh.bound_west/east/north/south` — one `BoundaryFace` entry per boundary
-  cell on that side, carrying a `BCType` and a prescribed value.
-  - File format: `BOCO_NAME  FACE  IDX_START  IDX_END  TYPE  VALUE`, where
-    the index range is **half-open** `[start, end)` — `0 9999` covers an
-    entire side regardless of mesh resolution.
-- [`define_temperature_boundaries`](../../src/mesh/MeshGenerator.cpp#L1086)
-  does the same for temperature, reading
-  [input/differentially_heated_cavity/boundaries_T.txt](../../input/differentially_heated_cavity/boundaries_T.txt) into the parallel
-  `bound_*_T` lists. It **copies geometry** (position, area) from the
-  velocity boundary lists and only overwrites type/value — faces not
-  mentioned default to adiabatic (`WALL_ADIABATIC`).
-- **`BCType`** enum
-  ([src/mesh/Mesh_config.h:25-33](../../src/mesh/Mesh_config.h#L25-L33)):
-  `WALL_ADIABATIC`, `WALL_FIXED_VALUE`, `INLET`, `OUTLET`, `SYMMETRY`,
-  `WALL_ISOTHERMAL`, `UNDEFINED`. Velocity BCs mainly use `WALL_FIXED_VALUE`
-  (e.g. the moving lid) and plain `WALL` (no-slip, value 0); temperature BCs
-  use `WALL_ISOTHERMAL` (Dirichlet $\theta$) and `WALL_ADIABATIC` (zero flux).
+- `pressure_grid` gives every cell its East/West/North/South neighbour id, or
+  `-1` with a boundary flag at a domain edge. `close_solid_interfaces` sets the
+  same flags at every fluid/solid interface.
+- `load_case` fills `bound_west/east/north/south` (velocity) and `bound_*_T`
+  (temperature), one `BoundaryFace` per face. See
+  [boundary_conditions.md](boundary_conditions.md).
 
 ---
 
 ## 7. VTK export (for ParaView)
 
-- `export_mesh_to_VTK` and the field-writer in
-  [src/main.cpp](../../src/main.cpp) write a **rectilinear grid** VTK file
-  (`DATASET RECTILINEAR_GRID`) with one scalar per cell
-  (`CELL_DATA` / `SCALARS` / `LOOKUP_TABLE`).
+- `Simulation::write` ([Simulation.cpp](../../src/core/Simulation.cpp)) writes a
+  **rectilinear grid** VTK file (`DATASET RECTILINEAR_GRID`) per field, with one
+  scalar per cell (`CELL_DATA` / `SCALARS` / `LOOKUP_TABLE`).
 - Because the grid is rectilinear (not a general unstructured mesh), only
   the 1D face coordinate arrays (`X_COORDINATES`, `Y_COORDINATES`) need to be
   written — ParaView reconstructs the full 2D grid from the tensor product.
-- Outputs per case land in `output/<scenario>/Re_<value>/fields/` or
-  `output/<scenario>/Ra_<value>/fields/`: `pressure.vtk`, `u_velocity.vtk`,
-  `v_velocity.vtk`, and (DHC only) `temperature.vtk`. The meshes go to
-  `output/<scenario>/mesh/`.
+- Files and folders: [../outputs.md](../outputs.md).

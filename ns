@@ -1,0 +1,6 @@
+#!/bin/bash
+# ns: workflow launcher (see "ns --help"). Uses the project's .venv if present.
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+PY="$ROOT/.venv/bin/python3"
+[ -x "$PY" ] || PY=python3
+PYTHONPATH="$ROOT/python${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m nsflow.cli "$@"

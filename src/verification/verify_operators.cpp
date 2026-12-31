@@ -54,7 +54,7 @@
 #include <vector>
 #include <string>
 
-#include "mesh/Mesh_config.h"
+#include "mesh/Grid.hpp"
 #include "operators/LaplaceOperator.hpp"
 #include "operators/GradientOperator.hpp"
 #include "operators/DivergenceOperator.hpp"
@@ -123,7 +123,6 @@ static GridData makeUniformPMesh(int N, int M,
         for (int i = 1; i <= N; ++i) {
             const int k = (j - 1) * N + (i - 1);
             InternalCell& c = g.cells[k];
-            c.global_id = k;
             c.x   = g.x[i];
             c.y   = g.y[j];
             c.Vol = g.V[i][j];
@@ -145,7 +144,7 @@ static GridData makeUniformPMesh(int N, int M,
     return g;
 }
 
-// Staggered (N+1)×M U mesh — same logic as MeshConfig::generate_u_mesh.
+// Staggered (N+1)×M U mesh — same logic as u_grid.
 // xvc_u[0]   = pMesh.xvc[0]  (West wall)
 // xvc_u[k]   = pMesh.x[k]    for k=1..N  (P cell centres)
 // xvc_u[N+1] = pMesh.xvc[N]  (East wall)
@@ -170,7 +169,6 @@ static GridData makeUMesh(const GridData& p)
     for (int j = 1; j <= M; ++j) {
         for (int k = 1; k <= N + 1; ++k) {
             const int id = (j - 1) * (N + 1) + (k - 1);
-            u.cells[id].global_id = id;
             u.cells[id].x = (u.xvc[k] + u.xvc[k - 1]) / 2.0;
             u.cells[id].y = (u.yvc[j] + u.yvc[j - 1]) / 2.0;
         }
@@ -203,7 +201,6 @@ static GridData makeVMesh(const GridData& p)
     for (int l = 1; l <= M + 1; ++l) {
         for (int i = 1; i <= N; ++i) {
             const int id = (l - 1) * N + (i - 1);
-            v.cells[id].global_id = id;
             v.cells[id].x = (v.xvc[i] + v.xvc[i - 1]) / 2.0;
             v.cells[id].y = (v.yvc[l] + v.yvc[l - 1]) / 2.0;
         }
@@ -752,7 +749,6 @@ static GridData makeStretchedPMesh(int N, int M,
         for (int i = 1; i <= N; ++i) {
             const int k = (j - 1) * N + (i - 1);
             InternalCell& c = g.cells[k];
-            c.global_id = k;
             c.x   = g.x[i];
             c.y   = g.y[j];
             c.Vol = g.V[i][j];

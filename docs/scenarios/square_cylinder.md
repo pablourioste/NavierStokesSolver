@@ -8,7 +8,7 @@
 | **Variants** | `square_cylinder_breuer` — the benchmark set-up; `square_cylinder` — a shorter channel with uniform inflow (no benchmark) |
 | **Reference** | Breuer, Bernsdorf, Zeiser & Durst (2000), blockage $D/H = 1/8$ |
 | **Status** | validated: $C_D$ within 0.5 % and $L_r$ −0.4 % at $Re = 40$ (grid-converged); shedding onset between $Re = 50$ and 70 (ref. ≈ 60); $St$ +1.4 % at $Re = 100$ (grid-converged) |
-| **Input folders** | [input/square_cylinder_breuer/](../../input/square_cylinder_breuer/), [input/square_cylinder/](../../input/square_cylinder/) |
+| **Case files** | [square_cylinder_breuer](../../cases/square_cylinder_breuer/case.toml), [square_cylinder](../../cases/square_cylinder/case.toml) |
 | **Output folders** | `output/square_cylinder_breuer/`, `output/square_cylinder/` |
 | **Plotter** | [plotters/plot_square_cylinder.py](../../plotters/plot_square_cylinder.py) `[scenario]` |
 
@@ -78,10 +78,9 @@ $$
 - **Velocity scale $U$:** the centreline velocity $U_{\max}$ of the
   parabolic inflow in the Breuer set-up (mean velocity $\tfrac23 U_{\max}$),
   the uniform inflow $U_\infty$ in the `square_cylinder` variant. Both are
-  the key `U_inf` in `sim_params.txt` (= 1). $Re$, $St$, $C_D$, $C_L$ all use
+  `velocity` in `[physics]` (= 1). $Re$, $St$, $C_D$, $C_L$ all use
   this same $U$, as in Breuer et al.
-- In the code `nu = U_inf * D / Re`, with $D$ = `obstacle_xmax - obstacle_xmin`
-  after snapping the obstacle to the grid ([main.cpp:307-309](../../src/main.cpp#L307-L309)).
+- In the code `nu = velocity * length / Re`, with $D$ = `length`.
 - Lengths in the inputs are not divided by $D$ ($D = 0.125$, $H = 1$), so the
   convective time is $t^* = tU/D = 8t$.
 
@@ -94,7 +93,7 @@ St = \frac{fD}{U}
 $$
 
 $F_x, F_y$ are the pressure and viscous forces on the four faces of the
-obstacle ([ObstacleForces.cpp](../../src/postprocessing/ObstacleForces.cpp)):
+obstacle ([ObstacleForces.cpp](../../src/monitors/ObstacleForces.cpp)):
 pressure from the adjacent fluid cell, wall shear from a one-sided
 difference between the adjacent velocity and the no-slip wall
 ($\mu\,\partial u/\partial y$ on the top/bottom faces → drag,
@@ -102,30 +101,29 @@ $\mu\,\partial v/\partial x$ on the front/rear faces → lift).
 
 ## 3. Boundary and initial conditions
 
-| Boundary | $u$ | $v$ | $p$ | `boundaries.txt` line |
+| Boundary | $u$ | $v$ | $p$ | In `case.toml` |
 |---|---|---|---|---|
-| West, $x = 0$ (inlet) | Breuer: $4U_{\max}\,y(H-y)/H^2$; variant: $U_\infty$ | $0$ | $\partial p/\partial n = 0$ | `inlet WEST 0 9999 INLET_PARABOLIC 1.0` / `INLET 1.0` |
-| East, $x = L$ (outlet) | $\partial u/\partial x = 0$ | $0$ | $p = 0$ | `outlet EAST 0 9999 OUTLET 0.0` |
-| South, $y = 0$ | $0$ | $0$ | $\partial p/\partial n = 0$ | `wall_south SOUTH 0 9999 WALL 0.0` |
-| North, $y = H$ | $0$ | $0$ | $\partial p/\partial n = 0$ | `wall_north NORTH 0 9999 WALL 0.0` |
-| Cylinder surface | $0$ | $0$ | $\partial p/\partial n = 0$ | `obstacle.txt` bounds |
+| West, $x = 0$ (inlet) | Breuer: $4U_{\max}\,y(H-y)/H^2$; variant: $U_\infty$ | $0$ | $\partial p/\partial n = 0$ | `type = "inlet"`, `velocity = [1.0, 0.0]`; Breuer: `profile = "parabolic"` |
+| East, $x = L$ (outlet) | set by the pressure | $\partial v/\partial x = 0$ | $p = 0$ | `type = "outlet"` |
+| South, $y = 0$ | $0$ | $0$ | $\partial p/\partial n = 0$ | `type = "wall"` |
+| North, $y = H$ | $0$ | $0$ | $\partial p/\partial n = 0$ | `type = "wall"` |
+| Cylinder surface | $0$ | $0$ | $\partial p/\partial n = 0$ | `[[solid]]` with `min`, `max` |
 
 Implementation ([../theory/boundary_conditions.md](../theory/boundary_conditions.md)):
 
 - **Inlet:** the normal velocity is set face by face; the parabolic profile
-  is evaluated at each face centre when the boundaries are read
-  ([MeshGenerator.cpp:1051-1065](../../src/mesh/MeshGenerator.cpp#L1051-L1065)).
-  The tangential velocity is 0 through the image ghost.
-- **Outlet:** $u_{N+1,j} = u_{N,j}$ (zero gradient, refreshed every time the
-  BCs are applied); Dirichlet $p = 0$ on the outlet face in the pressure
-  matrix; the tangential velocity is imposed as $v = 0$ (image ghost with
-  wall value 0). The outlet is 37 $D$ behind the cylinder, where the wake
-  is close to parallel.
+  is evaluated at each face centre by `load_case`. The tangential velocity is 0
+  through the image ghost.
+- **Outlet:** $p = 0$ beyond the outlet face. The projection corrects the outlet
+  velocity with that pressure, so mass is conserved, and $v$ has zero gradient.
+  The stored runs used the original outlet: $u$ copied from the last interior
+  node and $v = 0$. The outlet is 37 $D$ behind the cylinder, where the wake is
+  close to parallel, and $C_D$ at $Re = 40$ changes by 0.02 % (1.7155 to 1.7158, which
+  also includes the corrected node positions).
 - **Channel walls:** no-slip, as in the cavities.
-- **Cylinder:** P-cells inside `obstacle.txt` are flagged solid
-  ([`mark_solid_block`](../../src/mesh/MeshGenerator.cpp#L533)); velocity
+- **Cylinder:** cells inside the `[[solid]]` are flagged solid; velocity
   nodes on its surface are 0, tangential stencils next to it use image ghosts
-  referenced to the facing obstacle side, and the pressure sees a zero-flux
+  referenced to the facing side, and the pressure sees a zero-flux
   wall ([boundary_conditions.md §7](../theory/boundary_conditions.md#7-immersed-solid-obstacle-square-cylinder-only)).
 - **Pressure reference:** fixed by the outlet; no pinning.
 
@@ -133,8 +131,8 @@ Implementation ([../theory/boundary_conditions.md](../theory/boundary_conditions
 profile is applied — an impulsive start (the first-step drag is
 $O(100)$ and is excluded by the statistics windows). Every case starts from
 rest. Steady cases ($Re \leq 50$) are run until
-$\lVert\Delta u\rVert_\infty/\Delta t <$ `ss_tol`; unsteady cases run for a
-fixed number of steps with `ss_tol = 0`.
+$\lVert\Delta u\rVert_\infty/\Delta t <$ `steady_tol`; unsteady cases run for a
+fixed number of steps with `steady_tol = 0`.
 
 ## 4. Numerical set-up
 
@@ -145,78 +143,67 @@ fixed number of steps with `ss_tol = 0`.
 | Inflow | parabolic, $U_{\max} = 1$ | uniform, $U_\infty = 1$ |
 | Grid (zones W/C/E × S/C/N) | 208×80 = (52+16+140) × (32+16+32); $D/16$ uniform across the cylinder, `beta` ±1.6/−1.7 in $x$, ±0.9 in $y$; neighbouring cells differ by < 7 % | 350×260 = (90+40+220) × (110+40+110); $D/40$ across the cylinder, `beta` ±1.5 |
 | `dt` | `1e-3` ($0.008\,D/U$) | `1e-5` |
-| `max_steps`, `ss_tol` | `30000` ($t^* = 240$), `1e-4` (steady cases) | `200000` ($t^* = 16$), `0.0` |
-| Cases | `reynolds_cases.txt`: `40` | `150` |
+| Stop | `max_steps = 30000` ($t^* = 240$), `steady_tol = 1e-4` | see the case file |
+| $Re$ | 40 | 150 |
 
-Common to both: CDS convection, AB2, Jacobi-preconditioned CG (OpenMP,
-threads via `OMP_NUM_THREADS` or `tools/run_case.sh --threads`) — the
-stretched grids make plain CG too slow. The zone corners in `data.txt` are
-placed on the obstacle footprint so that the centre zone is exactly the
-cylinder; this only controls the mesh density, the solid is marked
-separately from `obstacle.txt` (keep the two consistent). Mind the
-explicit diffusion limit $\Delta t \lesssim h_{\min}^2/(8\nu)$ when refining.
+Common to both: CDS convection and AB2. The zone edges lie on the cylinder, so
+the centre zone is exactly the solid. Mind the explicit diffusion limit
+$\Delta t \lesssim h_{\min}^2/(8\nu)$ when refining.
 
 Settings of the stored Breuer runs ($D/16$ unless stated; inputs in
 `output/square_cylinder_breuer/Re_<N>/input/` where present):
 
 | $Re$ | `dt` | Steps | $t^*$ at end | Stop |
 |---|---|---|---|---|
-| 20, 30, 40 | 1e-3 | until steady | 86, 101, 111 | `ss_tol = 1e-4` |
+| 20, 30, 40 | 1e-3 | until steady | 86, 101, 111 | tolerance 1e-4 |
 | 50 | 1e-3 | 32 000 | 256 | fixed (lift checked for growth) |
 | 70 | 1e-3 | 81 000 | 648 | fixed |
 | 100 | 1e-3 | 50 000 | 400 | fixed |
 | 150, 200 | 1e-3 | 37 500 | 300 | fixed |
-| 100, $D/20$ (`--scale 1.25`) | 1e-3 | 50 000 | 400 | fixed |
-| 40, $D/12$ / $D/20$ (grid study) | 1.3e-3 / 1e-3 | until steady | — | `ss_tol = 1e-4` |
+| 100, $D/20$ (cell counts × 1.25) | 1e-3 | 50 000 | 400 | fixed |
+| 40, $D/12$ / $D/20$ (grid study) | 1.3e-3 / 1e-3 | until steady | — | tolerance 1e-4 |
 
 ## 5. Code path
 
-Any scenario name starting with `square_cylinder` runs this branch
-([main.cpp:142](../../src/main.cpp#L142)):
+The case only sets conditions, physics and monitors. The steps are the shared
+ones of [../theory/solver.md §0](../theory/solver.md#0-overview-the-per-timestep-pipeline):
 
 | Stage | Function | File |
 |---|---|---|
-| Mesh + BCs | as in the cavities; `INLET_PARABOLIC` evaluated per face | [MeshGenerator.cpp:996](../../src/mesh/MeshGenerator.cpp#L996) |
-| Obstacle | `read_obstacle_bounds` → `mark_solid_block` (snap to faces, flag solid cells, set interface flags) | [main.cpp:167-174](../../src/main.cpp#L167-L174), [MeshGenerator.cpp:533](../../src/mesh/MeshGenerator.cpp#L533) |
-| Obstacle mask export | `obstacle_mask.vtk` (1 = solid) | [main.cpp:289-297](../../src/main.cpp#L289-L297) |
-| Pressure matrix | `LaplaceOperator`: identity rows in the solid, Neumann at the interface, Dirichlet at the outlet; **no** pinning | [LaplaceOperator.cpp](../../src/operators/LaplaceOperator.cpp), [main.cpp:197](../../src/main.cpp#L197) |
-| Per case | `nu = U_inf * D / Re`; open `forces.csv` | [main.cpp:307-355](../../src/main.cpp#L307-L355) |
-| Predictor | `MomentumSolver::advance`, skipping surface/solid nodes; obstacle-aware stencils via [ObstacleMask.hpp](../../src/mesh/ObstacleMask.hpp) | [MomentumSolver.cpp:359](../../src/MomentumSolver.cpp#L359) |
-| BCs before the PPE | `applyBoundaryConditions` (inlet, outlet copy, surface nodes = 0) | [main.cpp:372](../../src/main.cpp#L372) |
-| Pressure | `computeRHS` → `PCG::solve` (Jacobi, OpenMP) → `projectVelocity` | [main.cpp:375-387](../../src/main.cpp#L375-L387) |
-| Forces | `ObstacleForces::computeForces` every step → `forces.csv` | [main.cpp:393-400](../../src/main.cpp#L393-L400) |
-| Strouhal | `estimate_shedding_frequency` (upward zero crossings of $C_L$, second half of the record) → `strouhal.csv` | [ObstacleForces.cpp](../../src/postprocessing/ObstacleForces.cpp), [main.cpp:446-454](../../src/main.cpp#L446-L454) |
+| Case to mesh and settings | `build`, `config` | [mesh.py](../../python/nsflow/mesh.py), [run.py](../../python/nsflow/run.py) |
+| Read mesh and settings | `load_case` | [CaseSetup.cpp](../../src/core/CaseSetup.cpp) |
+| Time loop, stop test | `Simulation::run` | [Simulation.cpp](../../src/core/Simulation.cpp) |
+| Fields and `summary.json` | `Simulation::write` | [Simulation.cpp](../../src/core/Simulation.cpp) |
+| Solid cells and their interfaces | `load_case`, `close_solid_interfaces` | [Grid.cpp](../../src/core/mesh/Grid.cpp) |
+| Stencils next to the solid | `uNodeBlocked` and similar | [ObstacleMask.hpp](../../src/core/mesh/ObstacleMask.hpp) |
+| Drag, lift, Strouhal number | monitors `forces:cylinder`, `strouhal` | [Monitor.cpp](../../src/monitors/Monitor.cpp), [ObstacleForces.cpp](../../src/monitors/ObstacleForces.cpp) |
 
-How the obstacle was added to the solver without changing the time loop:
+How a solid enters the solver:
 [../theory/solver.md §7](../theory/solver.md#7-the-immersed-solid-obstacle-square-cylinder-scenario).
 
 ## 6. How to run
 
 ```bash
-bash run.sh build
+./ns run square_cylinder_breuer             # steady wake, Re = 40
+./ns study square_cylinder_breuer           # three grids
 
-# Steady regime (shipped Breuer inputs stop at ss_tol = 1e-4)
-tools/run_case.sh square_cylinder_breuer 40 --threads 4
-
-# Periodic regime: fixed length, ss_tol = 0
-tools/run_case.sh square_cylinder_breuer 100 --set max_steps=50000 --set ss_tol=0.0 --threads 4
-
-# Grid study: scale every cell count (D/16 -> D/20), store separately
-tools/run_case.sh square_cylinder_breuer 100 --scale 1.25 --set max_steps=50000 \
-    --set ss_tol=0.0 --threads 4 --store grid_study/D20
-
-# Figures, force_summary.csv
-python3 plotters/plot_square_cylinder.py square_cylinder_breuer
-python3 plotters/plot_square_cylinder.py square_cylinder_breuer/grid_study/D20
-python3 plotters/plot_square_cylinder.py            # the square_cylinder variant
+# figures and tables of the stored runs
+.venv/bin/python plotters/plot_square_cylinder.py square_cylinder_breuer
+.venv/bin/python plotters/plot_square_cylinder.py square_cylinder_breuer/grid_study/D20
+.venv/bin/python plotters/plot_square_cylinder.py            # the square_cylinder variant
 ```
 
-`tools/run_pending_cases.sh` contains the exact commands used for
-$Re = 70$–$200$ and the $D/20$ check.
+For periodic shedding, set `Re = 100`, `max_steps = 50000` and
+`steady_tol = 0.0` in `case.toml`.
+
+> The stored results in `output/` were computed with the original driver (git tag
+> `original-driver`). `nssolve` reproduces its results, checked by
+> `tests/test_regression.py`.
 
 ## 7. Outputs and post-processing
 
-Written by the solver:
+`ns run` writes to `runs/<case>/zones/results/` ([../outputs.md](../outputs.md)).
+The stored runs in `output/` hold:
 
 | File | Content |
 |---|---|
@@ -321,7 +308,7 @@ the result matches no published benchmark
 It is kept as a demonstration case.
 
 Stored result, $Re = 150$, computed on a coarser 126×88 grid with
-`dt = 5e-4` to $t^* = 200$ (the shipped inputs are 350×260, `dt = 1e-5`):
+`dt = 5e-4` to $t^* = 200$ (the case file uses 350×260):
 periodic shedding from $t^* \approx 130$, $St = 0.196$,
 $\overline{C_D} = 1.84$, $C_{L,\mathrm{rms}} = 0.30$, $\overline{C_L} \approx 0$
 (`output/square_cylinder/force_summary.csv`). The plotter compares it, for
@@ -329,24 +316,18 @@ orientation only, with the unconfined values of Sohankar et al. (1998).
 
 ## 10. Known limitations and next steps
 
-- **No slip side walls.** `SYMMETRY` behaves as no-slip, so the unconfined
-  benchmark of Sohankar et al. (1998, $\beta = 5\,\%$, slip walls) cannot be
-  set up yet ([boundary_conditions.md §10](../theory/boundary_conditions.md#10-limitations-what-is-not-implemented)).
-- **Outlet:** zero-gradient $u$, $v = 0$, $p = 0$; no convective outlet.
+- **Unconfined benchmark not run yet.** Slip sides are available
+  (`type = "symmetry"`), so the case of Sohankar et al. (1998, $\beta = 5\,\%$)
+  can now be set up.
+- **Outlet:** $p = 0$; no convective outlet.
 - **Non-incremental projection:** ≈ 1 % $\Delta t$ dependence of the steady
   drag. An incremental pressure-correction scheme would remove it.
-- **Pressure solver:** the Jacobi-PCG reaches its iteration cap on the finer
-  grids (warnings filtered from `run.log`); a stronger preconditioner would
-  help.
-- **Geometry:** one rectangular obstacle aligned with the grid; its bounds
-  are snapped to the nearest cell faces.
-- **Stretched-grid accuracy:** the pressure Laplacian is first-order on
-  non-uniform grids.
+- **Geometry:** rectangles aligned with the grid; no curved bodies.
 
 Next steps: (1) get the original Breuer et al. paper to compare
-$Re = 70$–$200$ quantitatively; (2) implement slip walls and run the
+$Re = 70$–$200$ quantitatively; (2) run the
 Sohankar benchmark at $Re = 100$, 150 with a grid and time-step study;
-(3) incremental projection and a better preconditioner.
+(3) incremental projection.
 
 ## 11. References
 

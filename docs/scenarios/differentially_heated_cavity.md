@@ -7,13 +7,12 @@
 | **Swept parameter** | Rayleigh number $Ra$, at fixed Prandtl number $Pr = 0.71$ (air) |
 | **Reference** | de Vahl Davis (1983), $Ra = 10^3$–$10^6$ |
 | **Status** | validated: $\overline{Nu}$ within 1.2 / 2.2 / 4.5 / 2.9 % at $Ra = 10^3$ / $10^4$ / $10^5$ / $10^6$ |
-| **Input folder** | [input/differentially_heated_cavity/](../../input/differentially_heated_cavity/) |
+| **Case file** | [cases/differentially_heated_cavity/case.toml](../../cases/differentially_heated_cavity/case.toml) |
 | **Output folder** | `output/differentially_heated_cavity/` |
 | **Plotter** | [plotters/plot_dhc.py](../../plotters/plot_dhc.py) |
 
-> **Read §4 before running.** The scheme is fully explicit and the shipped
-> inputs (120×120 stretched grid, `dt = 1e-5`) **diverge**; the validated
-> results were computed on uniform grids with the settings given there.
+> **Read §4 before changing `dt`.** The scheme is fully explicit. `dt = "auto"`
+> stays below its limit; a fixed step that is too large diverges.
 
 ---
 
@@ -81,36 +80,32 @@ $$
 In the code: `nu = Pr` (momentum diffusion), `alpha = 1` (thermal
 diffusion), and the buoyancy enters as an explicit increment
 `dt * Ra * Pr * theta` added to $v^*$ after the momentum predictor and before
-the pressure projection ([Buoyancy.hpp](../../src/Buoyancy.hpp)). Using
+the pressure projection ([Buoyancy.hpp](../../src/core/Buoyancy.hpp)). Using
 $\theta$ instead of $\theta - \theta_{ref}$ only adds a hydrostatic pressure
 field, which the projection absorbs. The energy equation is advanced last,
 with the divergence-free velocity of the new step.
 
 ## 3. Boundary and initial conditions
 
-| Boundary | $u$ | $v$ | $p$ | $\theta$ | Input lines |
+| Boundary | $u$ | $v$ | $p$ | $\theta$ | In `case.toml` |
 |---|---|---|---|---|---|
-| West, $x = 0$ | 0 | 0 | $\partial p/\partial n = 0$ | $1$ (hot) | `WALL` / `hot_west WEST 0 9999 WALL_ISOTHERMAL 1.0` |
-| East, $x = L$ | 0 | 0 | $\partial p/\partial n = 0$ | $0$ (cold) | `WALL` / `cold_east EAST 0 9999 WALL_ISOTHERMAL 0.0` |
-| South, $y = 0$ | 0 | 0 | $\partial p/\partial n = 0$ | $\partial\theta/\partial n = 0$ | `WALL` / `bottom SOUTH 0 9999 WALL_ADIABATIC 0.0` |
-| North, $y = H$ | 0 | 0 | $\partial p/\partial n = 0$ | $\partial\theta/\partial n = 0$ | `WALL` / `top NORTH 0 9999 WALL_ADIABATIC 0.0` |
+| West, $x = 0$ | 0 | 0 | $\partial p/\partial n = 0$ | $1$ (hot) | `type = "wall"`, `temperature = 1.0` |
+| East, $x = L$ | 0 | 0 | $\partial p/\partial n = 0$ | $0$ (cold) | `type = "wall"`, `temperature = 0.0` |
+| South, $y = 0$ | 0 | 0 | $\partial p/\partial n = 0$ | $\partial\theta/\partial n = 0$ | `type = "wall"` |
+| North, $y = H$ | 0 | 0 | $\partial p/\partial n = 0$ | $\partial\theta/\partial n = 0$ | `type = "wall"` |
 
-Velocity conditions come from
-[boundaries.txt](../../input/differentially_heated_cavity/boundaries.txt)
-(four no-slip walls, no lid), temperature conditions from
-[boundaries_T.txt](../../input/differentially_heated_cavity/boundaries_T.txt);
-a side missing from `boundaries_T.txt` defaults to adiabatic. Implementation
+A wall without `temperature` is adiabatic. Implementation
 ([../theory/boundary_conditions.md](../theory/boundary_conditions.md)):
 
 - velocity: as in the lid-driven cavity, with all tangential wall values 0;
 - temperature: image ghosts, $\theta_{ghost} = 2\theta_w - \theta_P$ on the
   isothermal walls and $\theta_{ghost} = \theta_P$ on the adiabatic walls
-  ([EnergySolver.cpp:59-75](../../src/EnergySolver.cpp#L59-L75)); the
+  ([EnergySolver.cpp](../../src/core/EnergySolver.cpp)); the
   convective flux through every wall is zero;
 - pressure: Neumann on all walls, $p = 0$ pinned in the south-west cell.
 
 **Initial condition:** $u = v = p = 0$ and $\theta = 0.5$ everywhere
-([main.cpp:327-339](../../src/main.cpp#L327-L339)). The hot and cold walls
+([Simulation.cpp](../../src/core/Simulation.cpp)). The hot and cold walls
 then drive the flow from rest; the start-up transient is the most
 demanding part of the run for the time step.
 
@@ -128,84 +123,69 @@ the convective limit $\Delta t \lesssim h_{\min}/|\mathbf{u}|_{\max}$ as well.
 |---|---|---|---|---|
 | uniform 40×40 | 0.025 | $7.8\times10^{-5}$ | $2\times10^{-5}$ | stable, $Ra = 10^3$–$10^5$ |
 | uniform 100×100 | 0.010 | $1.25\times10^{-5}$ | $2.5\times10^{-6}$ | stable, $Ra = 10^6$ |
-| shipped 120×120, $\beta = 0.8$ | 0.0056 | $3.9\times10^{-6}$ | $10^{-5}$ | **diverges** (NaN after ≈ 2000 steps at $Ra = 10^4$, checked 2026-10-30) |
+| 120×120, $\beta = 0.8$ | 0.0056 | $3.9\times10^{-6}$ | $10^{-5}$ | **diverges** (NaN after ≈ 2000 steps at $Ra = 10^4$, checked 2026-10-30) |
 
-**Shipped inputs** ([sim_params.txt](../../input/differentially_heated_cavity/sim_params.txt),
-[stretch.txt](../../input/differentially_heated_cavity/stretch.txt)):
+**Case file:**
 
 | Item | Value | Notes |
 |---|---|---|
-| Domain | $L = H = 1$ | single zone |
-| Grid | 120×120, `beta_x_west = beta_y_south = 0.8` | refined towards the **cold** wall and the top only — not towards the hot wall where $\overline{Nu}$ is measured ([mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement)) |
-| `dt` | `1e-5` | above the diffusion limit of this grid → diverges |
-| `solve_energy`, `Pr` | `1`, `0.71` | `solve_energy = 1` is required, else the energy equation stays off |
-| `max_steps`, `ss_tol` | `200000`, `0.0` | `ss_tol = 0` → runs all steps |
-| Convection | momentum CDS; energy first-order upwind | set in [main.cpp:333-338](../../src/main.cpp#L333-L338) |
-| Pressure solver | CG, warm start, serial | |
-| Cases | `rayleigh_cases.txt`: `1e4` | empty file → $10^3, 10^4, 10^5, 10^6$ |
+| Grid | 120×120, `beta = 0.8` | refined towards the **cold** wall and the top only, not towards the hot wall ([mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement)); `mode = "auto"` refines all walls |
+| `dt` | `"auto"` | from the limits above |
+| `equations` | `["momentum", "energy"]` | `energy` activates temperature and buoyancy |
+| `Ra`, `Pr` | `1e4`, `0.71` | |
+| Convection | momentum CDS; energy first-order upwind | |
 
 **Settings of the validated runs:**
 
 | $Ra$ | Grid | `dt` | Steps / end time | Notes |
 |---|---|---|---|---|
-| $10^3$, $10^4$, $10^5$ | uniform 40×40 | $2\times10^{-5}$ | not recorded (runs predate `tools/run_case.sh`) | stored in `Ra_<N>/` without `input/` |
+| $10^3$, $10^4$, $10^5$ | uniform 40×40 | $2\times10^{-5}$ | not recorded | stored in `Ra_<N>/` without `input/` |
 | $10^6$ | uniform 100×100 | $2.5\times10^{-6}$ | 160 000 steps, $t = 0.4$ | residual $\lVert\Delta u\rVert_\infty/\Delta t \approx 0.02$ against velocities $O(200)$; inputs in `Ra_1000000/input/` |
 
 ## 5. Code path
 
-Same core as the lid-driven cavity, plus two modular pieces that never touch
-`MomentumSolver` or `PressurePoissonSystem`:
+The case only sets conditions, physics and monitors. The steps are the shared
+ones of [../theory/solver.md §0](../theory/solver.md#0-overview-the-per-timestep-pipeline):
 
 | Stage | Function | File |
 |---|---|---|
-| Activate energy | `energy_on = (scenario == DHC) && solve_energy != 0` | [main.cpp:222-223](../../src/main.cpp#L222-L223) |
-| Read $Ra$ list and θ BCs | `read_rayleigh_cases`, `define_temperature_boundaries` | [main.cpp:229-233](../../src/main.cpp#L229-L233), [MeshGenerator.cpp:1086](../../src/mesh/MeshGenerator.cpp#L1086) |
-| Per case: coefficients | `nu = Pr`; `EnergySolver(..., alpha = 1, UPWIND)`; `T = 0.5` | [main.cpp:305-339](../../src/main.cpp#L305-L339) |
-| Predictor + BCs | `MomentumSolver::advance`, `applyBoundaryConditions` | [main.cpp:363-372](../../src/main.cpp#L363-L372) |
-| Buoyancy | `addBuoyancy(T, v*, dt, Ra, Pr, ...)`: $\theta$ averaged to each interior $v$-node, $v^* \mathrel{+}= \Delta t\,Ra\,Pr\,\theta$ | [Buoyancy.hpp](../../src/Buoyancy.hpp), [main.cpp:374](../../src/main.cpp#L374) |
-| Pressure + projection | `computeRHS`, `CG::solve`, `projectVelocity` | [main.cpp:375-388](../../src/main.cpp#L375-L388) |
-| Energy | `EnergySolver::advance` → `tRHS` (upwind FV convection, image-ghost diffusion, AB2) | [EnergySolver.cpp:48-136](../../src/EnergySolver.cpp#L48) |
-| Metrics | $u_{\max}$, $v_{\max}$, $\overline{Nu}$ → `dhc_metrics.csv` | [main.cpp:597-651](../../src/main.cpp#L597-L651) |
+| Case to mesh and settings | `build`, `config` | [mesh.py](../../python/nsflow/mesh.py), [run.py](../../python/nsflow/run.py) |
+| Read mesh and settings | `load_case` | [CaseSetup.cpp](../../src/core/CaseSetup.cpp) |
+| Time loop, stop test | `Simulation::run` | [Simulation.cpp](../../src/core/Simulation.cpp) |
+| Fields and `summary.json` | `Simulation::write` | [Simulation.cpp](../../src/core/Simulation.cpp) |
+| Buoyancy on $v^*$ | `addBuoyancy` | [Buoyancy.hpp](../../src/core/Buoyancy.hpp) |
+| Energy equation | `EnergySolver::advance` | [EnergySolver.cpp](../../src/core/EnergySolver.cpp) |
+| Mean Nusselt number per wall | monitor `nusselt` | [Monitor.cpp](../../src/monitors/Monitor.cpp) |
 
-The complete trace from input files to the energy solver, with every
-equation discretised step by step, is in
-[../reference/dhc_implementation.md](../reference/dhc_implementation.md).
+The derivation of each discrete equation, written for the original driver, is in
+[../legacy/dhc_implementation.md](../legacy/dhc_implementation.md).
 
 ## 6. How to run
 
 ```bash
-bash run.sh build
-
-# Ra = 1e3 ... 1e5 as validated: uniform 40x40, dt = 2e-5
-tools/run_case.sh differentially_heated_cavity 1e4 \
-    --stretch N_cells_west=40 --stretch M_cells_west=40 \
-    --stretch beta_x_west=0.0 --stretch beta_y_south=0.0 \
-    --set dt=2e-5 --threads 1
-
-# Ra = 1e6 as validated: uniform 100x100, dt = 2.5e-6, t = 0.4
-tools/run_case.sh differentially_heated_cavity 1e6 \
-    --stretch N_cells_west=100 --stretch M_cells_west=100 \
-    --stretch beta_x_west=0.0 --stretch beta_y_south=0.0 \
-    --set dt=2.5e-6 --set max_steps=160000 --set ss_tol=0.0 --threads 1
-
-python3 plotters/plot_dhc.py
+./ns run differentially_heated_cavity     # Ra and grid in case.toml
+.venv/bin/python plotters/plot_dhc.py     # figures and table of the stored runs
 ```
 
-With the shipped `max_steps = 200000` and `ss_tol = 0.0`, the 40×40 command
-runs to $t = 4$ diffusive time units. To use `bash run.sh mesh_gen`
-instead, set `scenario = differentially_heated_cavity` in
-`input/scenario.txt` and edit `stretch.txt`/`sim_params.txt` as above.
+For the uniform grid of the validated runs, use
+`cells = [40]` and `beta = [0.0]` in `x` and `y`.
+
+> The stored results in `output/` were computed with the original driver (git tag
+> `original-driver`). `nssolve` reproduces its results, checked by
+> `tests/test_regression.py`.
 
 ## 7. Outputs and post-processing
 
-Written by the solver, per case, in `output/differentially_heated_cavity/Ra_<N>/`:
+`ns run` writes to `runs/differentially_heated_cavity/zones/results/`
+([../outputs.md](../outputs.md)). The stored runs, in
+`output/differentially_heated_cavity/Ra_<N>/`, hold:
 
 | File | Content |
 |---|---|
 | `fields/pressure.vtk`, `u_velocity.vtk`, `v_velocity.vtk`, `temperature.vtk` | final fields |
 | `data/dhc_metrics.csv` | `Ra, Pr, u_max, v_max, Nu_avg` |
 
-How the metrics are computed ([main.cpp:603-640](../../src/main.cpp#L603-L640)):
+How the metrics of the stored runs were computed:
 
 - $u_{\max}$: maximum of $\lvert u\rvert$ along the $u$-column nearest
   $x = L/2$ (no interpolation between nodes);
@@ -251,13 +231,8 @@ From `output/differentially_heated_cavity/validation_summary.csv`:
 
 ## 9. Known limitations
 
-- **Explicit scheme:** `dt` must follow the grid (§4). The shipped inputs
-  diverge; use the validated settings or reduce `dt` below
-  $h_{\min}^2/8$.
-- **Shipped grid stretching** refines the wrong wall for $\overline{Nu}$ (§4).
-- **Temperature conditions are uniform per side** (first face of each side),
-  so partially heated walls are not possible
-  ([../theory/boundary_conditions.md §10](../theory/boundary_conditions.md#10-limitations-what-is-not-implemented)).
+- **Explicit scheme:** `dt` must follow the grid (§4).
+- **The stretching of the case file** refines the wrong wall for $\overline{Nu}$ (§4).
 - **No grid-convergence study** yet for $Ra = 10^5$, $10^6$.
 
 ## 10. References
