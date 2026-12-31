@@ -4,3 +4,4 @@ matplotlib>=3.6
 scipy>=1.11
 tomlkit>=0.13
 pytest>=8
+pytest-xdist>=3.6

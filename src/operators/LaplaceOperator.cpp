@@ -110,14 +110,14 @@ Vector LaplaceOperator::apply(const Vector& p) const
     return multiply(assemble(), p);
 }
 
-void LaplaceOperator::pinReference(std::vector<Triplet>& triplets, Vector& b) const
+void LaplaceOperator::pinReference(std::vector<Triplet>& triplets, Vector& b, int cell) const
 {
     bool found_diag = false;
     for (auto& t : triplets) {
-        if (t.row == 0 && t.col != 0) { t.value = 0.0; continue; }
-        if (t.col == 0 && t.row != 0) { t.value = 0.0; continue; }
-        if (t.row == 0 && t.col == 0) { t.value = 1.0; found_diag = true; }
+        if (t.row == cell && t.col != cell) { t.value = 0.0; continue; }
+        if (t.col == cell && t.row != cell) { t.value = 0.0; continue; }
+        if (t.row == cell && t.col == cell) { t.value = 1.0; found_diag = true; }
     }
-    if (!found_diag) triplets.push_back({ 0, 0, 1.0 });
-    b[0] = 0.0;
+    if (!found_diag) triplets.push_back({ cell, cell, 1.0 });
+    b[cell] = 0.0;
 }

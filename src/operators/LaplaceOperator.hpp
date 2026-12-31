@@ -40,7 +40,8 @@ public:
 
     // Regularisation for all-Neumann systems: fixes p[0] = 0.
     // Same as PressurePoissonSystem::pinReferencePressure().
-    void pinReference(std::vector<Triplet>& triplets, Vector& b) const;
+    // cell: the pinned cell (must be fluid).
+    void pinReference(std::vector<Triplet>& triplets, Vector& b, int cell = 0) const;
 
 private:
     const GridData& pMesh_;

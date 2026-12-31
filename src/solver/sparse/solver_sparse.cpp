@@ -210,7 +210,8 @@ Vector CG::solve(const CSRMatrix& A, const Vector& b, const Vector& x0) const {
     const double b_norm = sqrt(dot(b, b));
     const double tol_abs = (b_norm > 0.0) ? 1e-6 * b_norm : 1e-10;
     // CG converges in O(sqrt(kappa)) ~ O(N) iters for Poisson; cap at 5*sqrt(n)
-    const int max_iter = std::max(200, (int)(5.0 * sqrt((double)n)));
+    const int max_iter = iteration_cap > 0 ? iteration_cap
+                                           : std::max(200, (int)(5.0 * sqrt((double)n)));
 
     if (sqrt(r_dot) < tol_abs) return x;
 
@@ -232,6 +233,8 @@ Vector CG::solve(const CSRMatrix& A, const Vector& b, const Vector& x0) const {
         for (int i = 0; i < n; ++i) p[i] = r[i] + beta * p[i];
         r_dot = r_dot_new;
     }
+    ++unconverged;
+    if (!quiet)
     cout << "CG WARNING: did not converge in " << max_iter
          << " iters. ||r||/||b|| = " << sqrt(r_dot)/b_norm << "\n";
     return x;
@@ -313,7 +316,8 @@ Vector PCG::solve(const CSRMatrix& A, const Vector& b, const Vector& x0) const {
 
     const double b_norm = sqrt(bb);
     const double tol_abs = (b_norm > 0.0) ? 1e-6 * b_norm : 1e-10;
-    const int max_iter = std::max(200, (int)(5.0 * sqrt((double)n)));
+    const int max_iter = iteration_cap > 0 ? iteration_cap
+                                           : std::max(200, (int)(5.0 * sqrt((double)n)));
 
     if (sqrt(rr) < tol_abs) return x;
 
@@ -347,6 +351,8 @@ Vector PCG::solve(const CSRMatrix& A, const Vector& b, const Vector& x0) const {
         for (int i = 0; i < n; ++i) p[i] = z[i] + beta * p[i];
         rz = rz_new;
     }
+    ++unconverged;
+    if (!quiet)
     cout << "PCG WARNING: did not converge in " << max_iter
          << " iters. ||r||/||b|| = " << sqrt(rr)/b_norm << "\n";
     return x;

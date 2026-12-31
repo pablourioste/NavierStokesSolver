@@ -60,6 +60,29 @@ target_include_directories(mesh_gen PRIVATE
 target_compile_options(mesh_gen PRIVATE -Wall -Wextra)
 
 # ---------------------------------------------------------------------------
+# Executable: nssolve  (generic solver driven by "ns"; reads mesh.json, run.json)
+# ---------------------------------------------------------------------------
+add_executable(nssolve
+    src/app/main.cpp
+    src/core/CaseSetup.cpp
+    src/core/Simulation.cpp
+    src/monitors/Monitor.cpp
+    src/solver/sparse/MicPcg.cpp
+    ${MESH_SOURCES}
+    ${SOLVER_SOURCES}
+    ${OPERATOR_SOURCES}
+    ${POSTPROCESSING_SOURCES}
+)
+target_include_directories(nssolve PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/mesh
+    ${CMAKE_SOURCE_DIR}/src/solver
+    ${CMAKE_SOURCE_DIR}/src/operators
+)
+target_include_directories(nssolve SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+target_compile_options(nssolve PRIVATE -Wall -Wextra)
+
+# ---------------------------------------------------------------------------
 # Executable: reynolds_sweep  (batch of Re cases)
 # ---------------------------------------------------------------------------
 add_executable(reynolds_sweep
@@ -109,7 +132,7 @@ message(STATUS "Executable : ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/mesh_gen")
 # OpenMP: parallel pressure solver (PCG). Optional — builds serially without it.
 find_package(OpenMP)
 if(OpenMP_CXX_FOUND)
-    foreach(t mesh_gen reynolds_sweep operator_verify)
+    foreach(t nssolve mesh_gen reynolds_sweep operator_verify)
         target_link_libraries(${t} PRIVATE OpenMP::OpenMP_CXX)
     endforeach()
 endif()
@@ -123,5 +146,5 @@ if(NOT NS_PYTHON)
     find_program(NS_PYTHON python3)
 endif()
 add_test(NAME python_tests
-    COMMAND ${NS_PYTHON} -m pytest -q tests
+    COMMAND ${NS_PYTHON} -m pytest -q -n 6 tests
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

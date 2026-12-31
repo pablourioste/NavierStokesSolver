@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -307,6 +308,8 @@ def parse_case(data: dict, path: Path) -> Case:
     for k, t in enumerate(top.items("solid")):
         r = _Reader(t, f"[[solid]] #{k + 1}", problems)
         name = r.text("name", f"solid{k + 1}")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            r.bad("'name' may only have letters, digits, '-' and '_'")
         shape = r.raw("shape", "rect")
         if shape in ("circle", "polygon"):
             r.bad(f"shape '{shape}' is reserved for a later version; only 'rect' works today")

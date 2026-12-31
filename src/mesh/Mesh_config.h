@@ -20,6 +20,7 @@ struct InternalCell {
     // Square Cylinder scenario). Set by MeshConfig::mark_solid_block(), never
     // true for the Lid-Driven Cavity or Differentially Heated Cavity.
     bool is_solid = false;
+    int  solid_id = 0;   // 0 = fluid, k = k-th solid of the case
 };
 // --- Boundary condition types ---
 enum BCType {
@@ -155,6 +156,11 @@ public:
     // generate_mesh(). Only needed when solve_energy == 1.
     void define_temperature_boundaries(GridData& mesh, const std::string& filename);
     GridData generate_mesh() const;
+    // Pressure grid from explicit face coordinates (used by nssolve).
+    static GridData grid_from_faces(const std::vector<double>& x_faces,
+                                    const std::vector<double>& y_faces, double W_depth);
+    // Closes every fluid/solid interface after the solid cells are flagged.
+    static void close_solid_interfaces(GridData& pMesh);
     GridData generate_u_mesh(const GridData& mesh) const;
     GridData generate_v_mesh(const GridData& mesh) const;
 

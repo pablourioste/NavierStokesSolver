@@ -93,13 +93,23 @@ def report(case, x, y) -> dict:
                     f"edges at {name} = {a:g} and {b:g} are very close and force tiny cells",
                     "align them if the offset is not intended; it also reduces dt")
 
+    gaps = [(hi - lo, "xy"[a], lo, hi) for a in (0, 1) for lo, hi in geometry.passages(case, a)]
+    if auto and gaps:
+        width, ax, lo, hi = min(gaps)
+        if width / t.cells_gap < 0.4 * min(t.h_solid, t.h_domain):
+            add("narrow", "warning",
+                f"the passage in {ax} from {lo:g} to {hi:g} is very narrow: its cells of "
+                f"{width / t.cells_gap:.2g} set the cost of the whole case",
+                "close it, widen it or lower cells_gap")
+
     corner = _diagonal_contact(case)
     if corner:
         add("corner", "warning", f"two solids touch only at the corner ({corner[0]:g}, {corner[1]:g})",
             "separate or overlap their edges; the flow there is not well defined")
 
-    if case.physics.energy and any(b.type == "outlet" or b.type == "inlet" for b in case.boundaries):
-        add("physics", "warning", "openings with the energy equation are not validated yet")
+    from .run import unsupported
+    for k, text in enumerate(unsupported(case)):
+        add(f"solver_{k}", "warning", f"the solver cannot run this yet: {text}")
 
     steps = case.time.max_steps
     if case.time.t_end:

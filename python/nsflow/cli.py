@@ -1,4 +1,4 @@
-"""Command line: ns new | check | mesh | view."""
+"""Command line: ns new | check | mesh | view | solve | post | run."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ import re
 import sys
 
 from . import mesh as meshmod
+from . import run as runmod
 from .case import CASES_DIR, LEVELS, ROOT, CaseError, load_case
 
 MARK = {"ok": "  ok     ", "warning": "  WARNING", "error": "  ERROR  "}
@@ -37,7 +38,7 @@ def cmd_new(a):
     dst.mkdir(parents=True)
     (dst / "case.toml").write_bytes(src.read_bytes())
     print(f"Created {(dst / 'case.toml').relative_to(ROOT)} from '{a.template}'. "
-          f"Edit it, then: ns mesh {a.name}")
+          f"Edit it, then: ns run {a.name}")
 
 
 def cmd_check(a):
@@ -47,12 +48,18 @@ def cmd_check(a):
           f"{len(c.boundaries)} boundaries, " + (f"Ra = {p.Ra:g}" if p.energy else f"Re = {p.Re:g}"))
 
 
-def cmd_mesh(a):
+def load(a):
+    """Case of a command, with its --level applied."""
     c = load_case(a.case)
     if a.level:
         if c.mesh.mode == "zones":
             raise CaseError("--level needs mode = \"auto\" in [mesh]; this case uses zones")
         c.mesh = dataclasses.replace(c.mesh, level=a.level)
+    return c
+
+
+def cmd_mesh(a):
+    c = load(a)
     m = meshmod.build(c)
     rep = meshmod.report(c, m)
     folder = meshmod.run_dir(c)
@@ -61,6 +68,51 @@ def cmd_mesh(a):
     print_report(rep)
     print(f"  saved    {folder.relative_to(ROOT)}/mesh.json")
     return 1 if rep["status"] == "error" else 0
+
+
+def duration(s):
+    return f"{s:.0f} s" if s < 120 else f"{s / 60:.0f} min" if s < 7200 else f"{s / 3600:.1f} h"
+
+
+def cmd_solve(a):
+    c = load(a)
+    folder = meshmod.run_dir(c)
+    if a.estimate:
+        e = runmod.estimate(c, folder)
+        print(f"{c.name}: at most about {duration(e['seconds'])} "
+              f"({e['steps']} steps of {1000 * e['seconds_per_step']:.2g} ms)")
+        return
+    s = runmod.solve(c, folder, a.force)
+    print(f"{c.name}: {s['status']} after {s['steps']} steps (t = {s['time']:.4g}) "
+          f"in {duration(s['seconds'])}")
+    if s["status"] == "finished" and s["change_rate"] > c.time.steady_tol > 0:
+        print(f"  WARNING  not steady yet: change rate {s['change_rate']:.2g}, "
+              f"wanted {c.time.steady_tol:g}. Raise t_end or max_steps")
+    if s["unconverged_pressure_solves"] > 0.01 * s["steps"]:
+        print(f"  WARNING  the pressure solver hit its iteration cap in "
+              f"{s['unconverged_pressure_solves']} of {s['steps']} steps")
+    print(f"  largest divergence {s['max_divergence']:.2g}"
+          + (f", mass imbalance {s['mass_imbalance']:.2g}" if "mass_imbalance" in s else ""))
+    for name, values in s["monitors"].items():
+        print(f"  {name}: " + ", ".join(
+            f"{k} = {'not periodic' if v is None else format(v, '.5g')}" for k, v in values.items()))
+    print(f"  saved    {(folder / 'results').relative_to(ROOT)}/")
+
+
+def cmd_post(a):
+    from . import post
+    results = meshmod.run_dir(load(a)) / "results"
+    if not results.exists():
+        raise CaseError(f"no results in {results}; run: ns solve {a.case}")
+    post.figures(results)
+
+
+def cmd_run(a):
+    if cmd_mesh(a) and not a.ignore_quality:
+        raise CaseError("the mesh has errors (see above); fix them or add --ignore-quality")
+    a.estimate = False
+    cmd_solve(a)
+    cmd_post(a)
 
 
 def cmd_view(a):
@@ -82,6 +134,20 @@ def main(argv=None) -> int:
     p.add_argument("case")
     p.add_argument("--level", choices=LEVELS)
     p.set_defaults(f=cmd_mesh)
+    for name, f, text in (("solve", cmd_solve, "run the solver on the saved mesh"),
+                          ("post", cmd_post, "draw the figures of a solved case"),
+                          ("run", cmd_run, "mesh, solve and draw in one go")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("case")
+        p.add_argument("--level", choices=LEVELS)
+        p.set_defaults(f=f)
+        if name != "post":
+            p.add_argument("--force", action="store_true", help="replace existing results")
+        if name == "solve":
+            p.add_argument("--estimate", action="store_true", help="only estimate how long it takes")
+        if name == "run":
+            p.add_argument("--ignore-quality", action="store_true",
+                           help="solve even if the mesh report has errors")
     p = sub.add_parser("view", help="open the local mesh viewer")
     p.add_argument("case")
     p.add_argument("--port", type=int, default=0, help="default: any free port")

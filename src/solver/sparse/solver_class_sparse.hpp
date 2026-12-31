@@ -81,6 +81,12 @@ public:
     
     // Pure virtual solve function
     virtual Vector solve(const CSRMatrix& A, const Vector& b) const = 0;
+
+    // Warm-started CG/PCG solves that hit the iteration cap. With quiet set
+    // they are only counted, not printed.
+    mutable long unconverged = 0;
+    bool quiet = false;
+    int  iteration_cap = 0;   // 0: max(200, 5 sqrt(n))
 };
 
 // --- DERIVED CLASSES ---

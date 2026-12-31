@@ -163,14 +163,6 @@ GridData MeshConfig::generate_mesh() const {
     // Data resizing:
     data.xvc.resize(N_cells + 2); 
     data.yvc.resize(M_cells + 2);
-    data.x.resize(N_cells + 2); // Including ghost cells
-    data.y.resize(M_cells +2); // Including ghost cells
-    data.Se.resize(N_cells + 2, vector<double>(M_cells + 2, 0.0));
-    data.Sw.resize(N_cells + 2, vector<double>(M_cells + 2, 0.0));
-    data.Sn.resize(N_cells + 2, vector<double>(M_cells + 2, 0.0));
-    data.Ss.resize(N_cells + 2, vector<double>(M_cells + 2, 0.0));
-    data.V.resize(N_cells + 2, vector<double>(M_cells + 2, 0.0));
-    
 
     // Definition of auxialiary variables of vc[i] and vc[j]
     vector<double> xvc_west(N_cells_west + 2);
@@ -235,6 +227,30 @@ GridData MeshConfig::generate_mesh() const {
        // cout<<data.yvc[j + M_cells_west + M_cells_center]<<endl;
     }
     data.yvc[M_cells + 1] = H_domain;
+
+    data.xvc.pop_back();
+    data.yvc.pop_back();
+    return grid_from_faces(data.xvc, data.yvc, W_depth);
+}
+
+/**
+ * @brief Builds the pressure grid from its face coordinates (N+1 and M+1 values).
+ */
+GridData MeshConfig::grid_from_faces(const vector<double>& x_faces,
+                                     const vector<double>& y_faces, double W_depth) {
+    GridData data;
+    const int N_cells = static_cast<int>(x_faces.size()) - 1;
+    const int M_cells = static_cast<int>(y_faces.size()) - 1;
+    data.N_cells_x = N_cells;
+    data.M_cells_y = M_cells;
+    data.xvc = x_faces;
+    data.yvc = y_faces;
+    data.xvc.push_back(x_faces.back());   // spare entry at the far wall
+    data.yvc.push_back(y_faces.back());
+    data.x.resize(N_cells + 2);           // including ghost cells
+    data.y.resize(M_cells + 2);
+    for (auto* a : {&data.Se, &data.Sw, &data.Sn, &data.Ss, &data.V})
+        a->assign(N_cells + 2, vector<double>(M_cells + 2, 0.0));
 
     // --- Compute cell-center coordinates (including ghost cells) ---
     // X direction: internal centers + mirror ghost cells outside domain
@@ -567,12 +583,25 @@ void MeshConfig::mark_solid_block(GridData& pMesh, double x0, double x1,
             if (cell.x > pMesh.obstacle_xmin && cell.x < pMesh.obstacle_xmax &&
                 cell.y > pMesh.obstacle_ymin && cell.y < pMesh.obstacle_ymax) {
                 cell.is_solid = true;
+                cell.solid_id = 1;
                 ++n_solid;
             }
         }
     }
 
-    // 2. Re-derive bc_*/n_* at every fluid/solid interface (both sides).
+    close_solid_interfaces(pMesh);
+
+    cout << "mark_solid_block: obstacle snapped to x=[" << pMesh.obstacle_xmin
+         << "," << pMesh.obstacle_xmax << "] y=[" << pMesh.obstacle_ymin << ","
+         << pMesh.obstacle_ymax << "], " << n_solid << " solid P-cells marked.\n";
+}
+
+void MeshConfig::close_solid_interfaces(GridData& pMesh) {
+    const int N = pMesh.N_cells_x;
+    const int M = pMesh.M_cells_y;
+    auto get_idx = [&](int i, int j) { return (j - 1) * N + (i - 1); };
+
+    // Re-derive bc_*/n_* at every fluid/solid interface (both sides).
     for (int j = 1; j <= M; ++j) {
         for (int i = 1; i <= N; ++i) {
             InternalCell& cell = pMesh.cells[get_idx(i, j)];
@@ -591,10 +620,6 @@ void MeshConfig::mark_solid_block(GridData& pMesh, double x0, double x1,
             }
         }
     }
-
-    cout << "mark_solid_block: obstacle snapped to x=[" << pMesh.obstacle_xmin
-         << "," << pMesh.obstacle_xmax << "] y=[" << pMesh.obstacle_ymin << ","
-         << pMesh.obstacle_ymax << "], " << n_solid << " solid P-cells marked.\n";
 }
 
 void MeshConfig::export_mesh_to_gnuplot(const GridData& data, const std::string& filename) const {

@@ -145,6 +145,13 @@ def test_report_flags_bad_grids():
     assert next(i for i in rep["items"] if i["key"] == "time_step")["status"] == "error"
 
 
+def test_narrow_passage_is_reported():
+    def keys(y):
+        case = make([((.4, y), (.6, .6))])
+        return {i["key"] for i in mesh.report(case, mesh.build(case))["items"]}
+    assert "narrow" in keys(0.01) and "narrow" not in keys(0.0) | keys(0.3)
+
+
 def test_saved_mesh_round_trips(tmp_path):
     case = load_case("two_obstacles")
     m = mesh.build(case)

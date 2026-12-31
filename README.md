@@ -37,6 +37,17 @@ run it, its outputs and its validation results, in that order.
 <img src="docs/figures/cylinder_breuer_Re100_vorticity.png" alt="Square cylinder: vorticity at Re = 100" width="100%">
 </p>
 
+## Any geometry in one command
+
+```bash
+bash run.sh build
+./ns view l_cavity     # draw rectangles, tune the mesh, save
+./ns run l_cavity      # mesh, solve and draw the results
+```
+
+See [docs/meshing.md](docs/meshing.md). The sections below describe the
+original scenario-based driver, whose results the `ns` solver reproduces.
+
 ## Quick start
 
 ```bash

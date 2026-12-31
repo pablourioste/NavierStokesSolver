@@ -3,8 +3,9 @@
 #include <cmath>
 
 ObstacleForces::ObstacleForces(const GridData& pMesh, const GridData& uMesh,
-                               const GridData& vMesh, double nu, double rho)
-    : pMesh_(pMesh), uMesh_(uMesh), vMesh_(vMesh), nu_(nu), rho_(rho)
+                               const GridData& vMesh, double nu, double rho,
+                               int solid_id)
+    : pMesh_(pMesh), uMesh_(uMesh), vMesh_(vMesh), nu_(nu), rho_(rho), solid_id_(solid_id)
 {}
 
 std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
@@ -22,7 +23,7 @@ std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
             // East face of fluid cell (i,j) touches the obstacle's west face
             // when cell (i+1,j) is solid: outward normal (from the fluid's
             // perspective, pushing on the obstacle) is +x.
-            if (i < N && pMesh_.cells[pIdx(i + 1, j)].is_solid) {
+            if (i < N && pMesh_.cells[pIdx(i + 1, j)].solid_id == solid_id_) {
                 const double p_f   = p[pIdx(i, j)];
                 const double area  = pMesh_.Se[i][j];
                 Fx += p_f * area;  // pressure pushes +x on the obstacle's west face
@@ -36,12 +37,12 @@ std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
                 const double v_S = v[vIdx(i, j)];
                 const double v_N = v[vIdx(i, j + 1)];
                 const double v_avg = 0.5 * (v_S + v_N);
-                const double dist = pMesh_.obstacle_xmin - pMesh_.x[i];
+                const double dist = pMesh_.xvc[i] - pMesh_.x[i];
                 const double dv_dn = (0.0 - v_avg) / dist;
                 Fy += -rho_ * nu_ * dv_dn * area;
             }
             // West face of fluid cell (i,j) touches the obstacle's east face.
-            if (i > 1 && pMesh_.cells[pIdx(i - 1, j)].is_solid) {
+            if (i > 1 && pMesh_.cells[pIdx(i - 1, j)].solid_id == solid_id_) {
                 const double p_f  = p[pIdx(i, j)];
                 const double area = pMesh_.Sw[i][j];
                 Fx -= p_f * area;  // pressure pushes -x on the obstacle's east face
@@ -49,12 +50,12 @@ std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
                 const double v_S = v[vIdx(i, j)];
                 const double v_N = v[vIdx(i, j + 1)];
                 const double v_avg = 0.5 * (v_S + v_N);
-                const double dist = pMesh_.x[i] - pMesh_.obstacle_xmax;
+                const double dist = pMesh_.x[i] - pMesh_.xvc[i - 1];
                 const double dv_dn = (v_avg - 0.0) / dist;
                 Fy += rho_ * nu_ * dv_dn * area;       // shear along y -> lift
             }
             // North face of fluid cell (i,j) touches the obstacle's south face.
-            if (j < M && pMesh_.cells[pIdx(i, j + 1)].is_solid) {
+            if (j < M && pMesh_.cells[pIdx(i, j + 1)].solid_id == solid_id_) {
                 const double p_f  = p[pIdx(i, j)];
                 const double area = pMesh_.Sn[i][j];
                 Fy += p_f * area;
@@ -63,12 +64,12 @@ std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
                 const double u_E = u[uIdx(i + 1, j)];
                 const double u_avg = 0.5 * (u_W + u_E);
                 // mu*du/dy on a y-normal face acts along x -> DRAG
-                const double dist = pMesh_.obstacle_ymin - pMesh_.y[j];
+                const double dist = pMesh_.yvc[j] - pMesh_.y[j];
                 const double du_dn = (0.0 - u_avg) / dist;
                 Fx += -rho_ * nu_ * du_dn * area;
             }
             // South face of fluid cell (i,j) touches the obstacle's north face.
-            if (j > 1 && pMesh_.cells[pIdx(i, j - 1)].is_solid) {
+            if (j > 1 && pMesh_.cells[pIdx(i, j - 1)].solid_id == solid_id_) {
                 const double p_f  = p[pIdx(i, j)];
                 const double area = pMesh_.Ss[i][j];
                 Fy -= p_f * area;
@@ -76,7 +77,7 @@ std::pair<double, double> ObstacleForces::computeForces(const Vector& p,
                 const double u_W = u[uIdx(i, j)];
                 const double u_E = u[uIdx(i + 1, j)];
                 const double u_avg = 0.5 * (u_W + u_E);
-                const double dist = pMesh_.y[j] - pMesh_.obstacle_ymax;
+                const double dist = pMesh_.y[j] - pMesh_.yvc[j - 1];
                 const double du_dn = (u_avg - 0.0) / dist;
                 Fx += rho_ * nu_ * du_dn * area;       // shear along x -> drag
             }

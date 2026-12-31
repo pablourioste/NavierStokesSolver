@@ -24,7 +24,7 @@
 class ObstacleForces {
 public:
     ObstacleForces(const GridData& pMesh, const GridData& uMesh, const GridData& vMesh,
-                   double nu, double rho);
+                   double nu, double rho, int solid_id = 1);
 
     // Returns (Fx, Fy): net force on the obstacle from the current p, u, v
     // fields (pressure + viscous, integrated over the 4 obstacle faces).
@@ -36,6 +36,7 @@ private:
     const GridData& vMesh_;
     double nu_;
     double rho_;
+    int solid_id_;   // which solid of the case (cells[*].solid_id)
 
     inline int pIdx(int i, int j) const { return (j - 1) * pMesh_.N_cells_x + (i - 1); }
     inline int uIdx(int k, int j) const { return (j - 1) * uMesh_.N_cells_x + (k - 1); }
