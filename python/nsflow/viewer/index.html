@@ -27,6 +27,8 @@ aside h2:first-child{margin-top:0}
 label.f{display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center;margin:6px 0}
 input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px 7px;width:100%}
 header select,header button{width:auto}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--panel)}.tools{display:flex;gap:4px}
+#list button{text-align:left;margin-top:4px}#solidform[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.two label.f{grid-template-columns:44px 1fr}
 button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -41,17 +43,32 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 <main>
 <header>
  <h1 id="title">Mesh viewer</h1>
+ <span class="tools" role="group" aria-label="Tool"><button id="tselect" aria-pressed="true">Select</button><button id="tdraw" aria-pressed="false">Draw rectangle</button></span>
+ <label>Snap <input id="snap" type="number" min="0" step="any" style="width:84px"></label>
  <label>Color <select id="color">
   <option value="none">none</option><option value="growth">size jump</option>
   <option value="aspect">aspect ratio</option><option value="size">cell size</option></select></label>
  <label><input type="checkbox" id="grid" checked style="width:auto"> grid lines</label>
  <button id="fit">Fit</button>
 </header>
-<div id="stage"><canvas id="c" aria-label="Geometry and mesh"></canvas><div id="probe"></div><div id="legend"></div></div>
+<div id="stage"><canvas id="c" tabindex="0" aria-label="Geometry and mesh"></canvas><div id="probe"></div><div id="legend"></div></div>
 </main>
 <aside>
+ <h2>Solids</h2>
+ <div id="list"></div>
+ <form id="solidform" hidden>
+  <label class="f">Name <input name="name" pattern="[A-Za-z0-9_\-]+" required></label>
+  <div class="two">
+   <label class="f">x <input name="x" type="number" step="any" required></label>
+   <label class="f">y <input name="y" type="number" step="any" required></label>
+   <label class="f">Width <input name="w" type="number" min="0" step="any" required></label>
+   <label class="f">Height <input name="h" type="number" min="0" step="any" required></label>
+  </div>
+  <p class="soft" style="margin:4px 0">x and y are the lower-left corner.</p>
+ </form>
+ <div class="row"><button id="add">Add</button><button id="del">Delete</button><button id="undo">Undo</button></div>
  <h2>Mesh settings</h2>
- <p id="zones" class="soft" hidden>This case uses hand-tuned zones. Change any setting to try an automatic mesh; saving replaces the zones in the file.</p>
+ <p id="zones" class="soft" hidden>This case uses hand-tuned zones. Changing a setting or a solid switches to an automatic mesh; saving replaces the zones in the file.</p>
  <form id="form">
   <label class="f">Level <select name="level"><option>coarse</option><option>medium</option><option>fine</option></select></label>
   <label class="f">Growth between cells <input name="growth" type="number" min="1.01" max="1.2" step="0.01" required></label>
@@ -67,6 +84,8 @@ li b{font-size:12px;margin-right:4px}.ok b{color:var(--ok)}.warning b{color:var(
 "use strict";
 const $=id=>document.getElementById(id), cv=$("c"), ctx=cv.getContext("2d"), form=$("form");
 let D=null, G=null, view=null, dirty=false, stamp=null, seq=0, timer=null, moved=false;
+let S=[], sel=-1, tool="select", fresh=true, undo=[], drag=null;
+const solidForm=$("solidform"), tidy=v=>Number(v.toPrecision(12));
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue("--"+n).trim();
 const num=v=>Number(v).toPrecision(3).replace(/\.?0+(?=$|e)/,"");
 
@@ -79,6 +98,8 @@ async function call(url,body){
 function say(t,bad){$("msg").textContent=t;$("msg").className=bad?"error":"soft"}
 
 function accept(d,keepForm){
+  if(!keepForm){S=d.solids.map(s=>({was:s.name,name:s.name,min:[...s.min],max:[...s.max]}));undo=[];if(sel>=S.length)sel=-1}
+  fresh=true;
   const first=!D||D.size[0]!==d.size[0]||D.size[1]!==d.size[1];
   D=d; const m=d.mesh, nx=m.nx, ny=m.ny;
   const w=f=>Float64Array.from({length:f.length-1},(_,i)=>f[i+1]-f[i]);
@@ -99,7 +120,8 @@ function accept(d,keepForm){
     li.append(b,i.text[0].toUpperCase()+i.text.slice(1));
     if(i.advice){const s=document.createElement("div");s.className="soft";s.textContent=i.advice[0].toUpperCase()+i.advice.slice(1)+".";li.append(s)}
     return li}));
-  if(first) fit(); draw();
+  if(first){fit();const t=d.size[1]/50,k=10**Math.floor(Math.log10(t));$("snap").value=tidy([5,2.5,1.25,1].find(q=>q*k<=t*1.0001)*k)}
+  panel();draw();
 }
 function fit(){
   moved=false;
@@ -127,7 +149,7 @@ function draw(){
   const seen=(f,lo,hi)=>{let a=0,b=f.length-1;while(a<b-1&&f[a+1]<lo)a++;while(b>a+1&&f[b-1]>hi)b--;return[a,b]};
   const [i0,i1]=seen(G.x,-view.x/view.s,(W-view.x)/view.s),[j0,j1]=seen(G.y,(view.y-H)/view.s,view.y/view.s);
   const kind=$("color").value;let range=null;
-  if(kind!=="none"){
+  if(kind!=="none"&&fresh){
     const f=metric[kind],[lo,hi]=range=scale(kind),log=kind!=="growth"&&hi>lo;
     for(let j=j0;j<j1;j++)for(let i=i0;i<i1;i++){
       if(G.solid[j*G.nx+i])continue;
@@ -136,7 +158,7 @@ function draw(){
       ctx.fillRect(x,y,Math.floor(X(G.x[i+1]))-x,Math.floor(Y(G.y[j]))-y);
     }
   }
-  if($("grid").checked){
+  if($("grid").checked&&fresh){
     // Lines closer than 3 px would merge into a solid block: skip some.
     ctx.strokeStyle=css("grid");ctx.lineWidth=.6;ctx.beginPath();
     const xa=Math.max(X(0),0),xb=Math.min(X(Lx),W),ya=Math.max(Y(Ly),0),yb=Math.min(Y(0),H);let last=-9;
@@ -145,11 +167,13 @@ function draw(){
     ctx.stroke();
   }
   ctx.font="12px system-ui,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-  for(const s of D.solids){
+  for(const [k,s] of S.entries()){
     const x=X(s.min[0]),y=Y(s.max[1]),w=(s.max[0]-s.min[0])*view.s,h=(s.max[1]-s.min[1])*view.s;
-    ctx.fillStyle=css("solid");ctx.fillRect(x,y,w,h);ctx.strokeStyle=css("wall");ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);
+    ctx.fillStyle=css("solid");ctx.fillRect(x,y,w,h);ctx.strokeStyle=css(k===sel?"accent":"wall");ctx.lineWidth=k===sel?3:2;ctx.strokeRect(x,y,w,h);
     if(w>ctx.measureText(s.name).width+8&&h>16){ctx.fillStyle=css("panel");ctx.fillText(s.name,x+w/2,y+h/2)}
   }
+  if(sel>=0&&S[sel]){ctx.fillStyle=css("accent");for(const [x,y] of handles(S[sel]))ctx.fillRect(X(x)-4,Y(y)-4,8,8)}
+  if(drag&&drag.kind==="draw"){const a=drag.min,b=drag.max;ctx.strokeStyle=css("accent");ctx.lineWidth=2;ctx.strokeRect(X(a[0]),Y(b[1]),(b[0]-a[0])*view.s,(b[1]-a[1])*view.s)}
   const used=new Map();ctx.lineWidth=4;
   for(const p of D.mesh.patches){
     const b=D.boundaries.find(q=>q.name===p.name),t=b.moving?"moving":p.type;used.set(t,t==="moving"?"moving wall":t);
@@ -165,13 +189,15 @@ function draw(){
     i.style.background=`linear-gradient(90deg,${[0,1/3,2/3,1].map(ramp).join()})`;s.append(num(range[0]),i,num(range[1])+(kind==="growth"?" or more":""));L.append(s)}
 }
 function settings(){const o={};for(const e of form.elements)o[e.name]=e.name==="level"?e.value:e.value===""?null:Number(e.value);return o}
+const edits=()=>({settings:settings(),solids:S});
+function touch(){dirty=true;seq++;$("save").disabled=true;clearTimeout(timer);timer=setTimeout(remesh,350)}
 async function remesh(){
   if(!form.checkValidity()){say("Some setting is out of range.",true);return}
   const me=++seq;say("Meshing…");$("save").disabled=true;
-  try{const d=await call("/api/mesh",{settings:settings()});if(me===seq){accept(d,true);say("Not saved yet.");$("save").disabled=false}}
+  try{const d=await call("/api/mesh",edits());if(me===seq){accept(d,true);say("Not saved yet.");$("save").disabled=false}}
   catch(e){if(me===seq)say(e.message,true)}
 }
-form.addEventListener("input",()=>{dirty=true;seq++;$("save").disabled=true;clearTimeout(timer);timer=setTimeout(remesh,350)});
+form.addEventListener("input",touch);
 form.addEventListener("submit",e=>e.preventDefault());
 async function reload(note){
   clearTimeout(timer);const me=++seq;
@@ -181,7 +207,7 @@ async function reload(note){
 $("revert").onclick=()=>reload("Loaded from the file.");
 $("save").onclick=async()=>{
   const me=++seq;$("save").disabled=true;
-  try{const d=await call("/api/save",{settings:dirty?settings():null});
+  try{const d=await call("/api/save",dirty?edits():{});
     try{stamp=(await call("/api/stamp")).stamp}catch{}
     if(me===seq){dirty=false;accept(d);say("Saved to case.toml and "+d.saved)}}
   catch(e){if(me===seq)say(e.message,true)}
@@ -196,17 +222,138 @@ setInterval(async()=>{
   stamp=s;
 },1000);
 $("fit").onclick=()=>{fit();draw()};$("color").onchange=draw;$("grid").onchange=draw;
-let drag=null;
-cv.addEventListener("pointerdown",e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)});
-cv.addEventListener("pointerup",()=>drag=null);cv.addEventListener("pointercancel",()=>drag=null);
+
+// ---- editing solids -------------------------------------------------------
+const copy=a=>a.map(s=>({...s,min:[...s.min],max:[...s.max]}));
+function keep(){undo.push({S:copy(S),sel});if(undo.length>100)undo.shift()}
+function edited(){fresh=false;panel();draw();touch()}
+function panel(){
+  $("list").replaceChildren(...S.map((s,k)=>{const b=document.createElement("button");b.type="button";
+    b.textContent=s.name;b.setAttribute("aria-pressed",k===sel);b.onclick=()=>{sel=k===sel?-1:k;panel();draw()};return b}));
+  if(!S.length)$("list").textContent="No solids yet.";
+  const s=S[sel];solidForm.hidden=!s;$("del").disabled=!s;$("undo").disabled=!undo.length;
+  if(!s)return;
+  const v={name:s.name,x:s.min[0],y:s.min[1],w:tidy(s.max[0]-s.min[0]),h:tidy(s.max[1]-s.min[1])};
+  // Leave the field being typed in alone.
+  for(const e of solidForm.elements)if(e!==document.activeElement)e.value=v[e.name];
+}
+let typing=false;
+solidForm.addEventListener("focusin",()=>typing=false);
+solidForm.addEventListener("focusout",()=>{
+  const bad=!solidForm.checkValidity();   // an unfinished entry goes back to its last value
+  setTimeout(()=>{panel();if(bad&&S[sel])touch()});
+});
+solidForm.addEventListener("submit",e=>e.preventDefault());
+solidForm.addEventListener("input",()=>{
+  const s=S[sel];
+  if(!s)return;
+  if(!solidForm.checkValidity()){seq++;clearTimeout(timer);dirty=true;$("save").disabled=true;say("Complete the name, position and size.",true);return}
+  if(!typing){keep();typing=true}
+  const v=Object.fromEntries([...solidForm.elements].map(e=>[e.name,e.name==="name"?e.value:Number(e.value)]));
+  s.name=v.name;s.min=[v.x,v.y];s.max=[tidy(v.x+v.w),tidy(v.y+v.h)];edited();
+});
+function freeName(){let k=1;while(S.some(s=>s.name==="solid"+k))k++;return "solid"+k}
+function addSolid(min,max){keep();S.push({was:null,name:freeName(),min,max});sel=S.length-1;edited()}
+function removeSolid(){if(sel<0)return;keep();S.splice(sel,1);sel=-1;edited()}
+function undoLast(){const u=undo.pop();if(!u)return;S=u.S;sel=u.sel;edited()}
+function setTool(t){tool=t;$("tselect").setAttribute("aria-pressed",t==="select");$("tdraw").setAttribute("aria-pressed",t==="draw");cv.style.cursor=t==="draw"?"crosshair":"grab"}
+$("tselect").onclick=()=>setTool("select");$("tdraw").onclick=()=>{setTool("draw");say("Drag on the domain to draw a rectangle.")};
+$("add").onclick=()=>{if(!D)return;const [Lx,Ly]=D.size,h=Math.min(Lx,Ly)/8;
+  addSolid([tidy(Lx/2-h/2),tidy(Ly/2-h/2)],[tidy(Lx/2+h/2),tidy(Ly/2+h/2)]);solidForm.elements.x.focus()};
+$("del").onclick=removeSolid;$("undo").onclick=undoLast;
+
+const step=()=>Math.max(Number($("snap").value)||0,0);
+// Nearby edges win over the snap step, so shapes line up exactly.
+function edgeNear(v,a,skip){
+  let best=null,d=7/view.s;
+  for(const e of [0,D.size[a],...S.flatMap((s,k)=>k===skip?[]:[s.min[a],s.max[a]])])if(Math.abs(e-v)<d){d=Math.abs(e-v);best=e}
+  return best;
+}
+function snap(v,a,skip=-1){
+  const e=edgeNear(v,a,skip),h=step();
+  return Math.min(Math.max(tidy(e!==null?e:h?Math.round(v/h)*h:v),0),D.size[a]);
+}
+function handles(s){const [x0,y0]=s.min,[x1,y1]=s.max,x=(x0+x1)/2,y=(y0+y1)/2;return [[x0,y0],[x,y0],[x1,y0],[x1,y],[x1,y1],[x,y1],[x0,y1],[x0,y]]}
+const PULL=[[0,0],[null,0],[1,0],[1,null],[1,1],[null,1],[0,1],[0,null]];  // which end moves in x and y
+const at=e=>[(e.offsetX-view.x)/view.s,(view.y-e.offsetY)/view.s];
+function pick(p){
+  if(sel>=0&&S[sel]){const k=handles(S[sel]).findIndex(h=>Math.max(Math.abs(h[0]-p[0]),Math.abs(h[1]-p[1]))*view.s<=7);if(k>=0)return {kind:"size",ends:PULL[k]}}
+  for(let k=S.length-1;k>=0;k--)if([0,1].every(a=>p[a]>=S[k].min[a]&&p[a]<=S[k].max[a]))return {kind:"move",k};
+  return {kind:"pan"};
+}
+cv.addEventListener("pointerdown",e=>{
+  if(!D||e.button>1)return;
+  const p=at(e);cv.setPointerCapture(e.pointerId);
+  if(e.button===1){e.preventDefault();drag={kind:"pan"}}
+  else if(tool==="draw"){const a=[snap(p[0],0),snap(p[1],1)];drag={kind:"draw",from:a,min:[...a],max:[...a]}}
+  else{
+    drag=pick(p);
+    if(drag.kind==="move")sel=drag.k;
+    if(drag.kind!=="pan"){drag.start=p;drag.was=copy([S[sel]])[0];drag.before={S:copy(S),sel};panel();draw()}
+  }
+  drag.px=[e.clientX,e.clientY];drag.moved=false;
+});
+function readout(s){$("probe").textContent=`x ${num(s.min[0])}  y ${num(s.min[1])}  width ${num(s.max[0]-s.min[0])}  height ${num(s.max[1]-s.min[1])}`}
 cv.addEventListener("pointermove",e=>{
   if(!D)return;
-  if(drag){moved=true;view.x+=e.clientX-drag[0];view.y+=e.clientY-drag[1];drag=[e.clientX,e.clientY];draw();return}
-  const x=(e.offsetX-view.x)/view.s,y=(view.y-e.offsetY)/view.s,P=$("probe");
+  const p=at(e);
+  if(drag){
+    const dx=e.clientX-drag.px[0],dy=e.clientY-drag.px[1];
+    if(!drag.moved&&Math.hypot(dx,dy)<3)return;
+    drag.moved=true;
+    if(drag.kind==="pan"){moved=true;view.x+=dx;view.y+=dy;drag.px=[e.clientX,e.clientY]}
+    else if(drag.kind==="draw"){
+      const q=[snap(p[0],0),snap(p[1],1)];
+      for(const a of [0,1]){drag.min[a]=Math.min(drag.from[a],q[a]);drag.max[a]=Math.max(drag.from[a],q[a])}
+      readout(drag);
+    }else{
+      const s=S[sel],w=drag.was;fresh=false;
+      for(const a of [0,1]){
+        const d=p[a]-drag.start[a];
+        if(drag.kind==="move"){
+          const size=tidy(w.max[a]-w.min[a]),hi=edgeNear(w.max[a]+d,a,sel);
+          let lo=edgeNear(w.min[a]+d,a,sel)===null&&hi!==null?tidy(hi-size):snap(w.min[a]+d,a,sel);
+          lo=Math.min(Math.max(lo,0),tidy(D.size[a]-size));
+          s.min[a]=lo;s.max[a]=tidy(lo+size);
+        }else if(drag.ends[a]!==null){
+          const other=drag.ends[a]?w.min[a]:w.max[a],v=snap((drag.ends[a]?w.max[a]:w.min[a])+d,a,sel);
+          if(v!==other){s.min[a]=Math.min(v,other);s.max[a]=Math.max(v,other)}
+        }
+      }
+      readout(s);panel();
+    }
+    draw();return;
+  }
+  const P=$("probe"),[x,y]=p;
+  if(tool==="select"){const k=pick(p);cv.style.cursor=k.kind==="pan"?"grab":k.kind==="move"?"move":k.ends[0]===null?"ns-resize":k.ends[1]===null?"ew-resize":k.ends[0]===k.ends[1]?"nesw-resize":"nwse-resize"}
   if(x<0||y<0||x>D.size[0]||y>D.size[1]){P.textContent="";return}
+  const s=S.find(s=>x>s.min[0]&&x<s.max[0]&&y>s.min[1]&&y<s.max[1]);
+  if(s||!fresh){P.textContent=`x ${num(x)}  y ${num(y)}`+(s?"  solid: "+s.name:"");return}
   let i=0,j=0;while(i<G.nx-1&&G.x[i+1]<x)i++;while(j<G.ny-1&&G.y[j+1]<y)j++;
-  const s=G.solid[j*G.nx+i];
-  P.textContent=`x ${num(x)}  y ${num(y)}  `+(s?"solid: "+D.solids[s-1].name:`cell ${num(G.dx[i])} × ${num(G.dy[j])}  jump ${metric.growth(i,j).toFixed(2)}`);
+  P.textContent=`x ${num(x)}  y ${num(y)}  cell ${num(G.dx[i])} × ${num(G.dy[j])}  jump ${metric.growth(i,j).toFixed(2)}`;
+});
+function release(cancel){
+  const d=drag;drag=null;if(!d)return;
+  if(d.kind==="draw"){
+    if(!cancel&&d.max[0]>d.min[0]&&d.max[1]>d.min[1]){setTool("select");addSolid(d.min,d.max)}else draw();
+  }else if(d.kind!=="pan"&&d.moved){
+    if(cancel){S=d.before.S;edited()}
+    else{undo.push(d.before);edited()}
+  }else if(d.kind==="pan"&&!d.moved&&sel>=0){sel=-1;panel();draw()}
+}
+cv.addEventListener("pointerup",()=>release(false));cv.addEventListener("pointercancel",()=>release(true));
+addEventListener("keydown",e=>{
+  if(e.target.matches("input,select"))return;
+  if(e.key==="Escape"){drag?release(true):(setTool("select"),sel=-1,panel(),draw())}
+  else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(!drag)undoLast()}
+  else if(e.target!==cv||sel<0||drag)return;
+  else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();removeSolid()}
+  else{
+    const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,-1],ArrowUp:[0,1]}[e.key];if(!m)return;
+    e.preventDefault();const s=S[sel],h=step()||1/view.s;keep();
+    for(const a of [0,1]){const size=tidy(s.max[a]-s.min[a]);s.min[a]=tidy(Math.min(Math.max(s.min[a]+m[a]*h,0),D.size[a]-size));s.max[a]=tidy(s.min[a]+size)}
+    edited();
+  }
 });
 cv.addEventListener("wheel",e=>{e.preventDefault();if(!D)return;moved=true;const f=Math.exp(-e.deltaY*.0015);
   view.x=e.offsetX-(e.offsetX-view.x)*f;view.y=e.offsetY-(e.offsetY-view.y)*f;view.s*=f;draw()},{passive:false});

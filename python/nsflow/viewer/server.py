@@ -7,31 +7,94 @@ import shutil
 import subprocess
 import threading
 import webbrowser
-from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import tomlkit
+from tomlkit.exceptions import TOMLKitError
 
 from .. import mesh as meshmod
-from ..case import ROOT, CaseError, load_case, mesh_settings
+from ..case import ROOT, CaseError, load_case, parse_case
 
 PAGE = Path(__file__).with_name("index.html")
 EDITABLE = ("level", "growth", "cells_gap", "h_wall", "h_max")
 
 
-def _with_settings(case, settings):
-    """Case with the viewer's settings; None means 'as in the file'."""
-    if settings is None:
-        return case
-    problems = []
-    if not isinstance(settings, dict) or set(settings) - set(EDITABLE):
-        raise CaseError("unexpected settings")
-    table = {k: v for k, v in settings.items() if v is not None}
-    new = mesh_settings({"mode": "auto", **table}, case.size, problems)
-    if problems:
-        raise CaseError(problems)
-    return replace(case, mesh=replace(new, refine=case.mesh.refine))
+def apply_edits(doc, settings, solids):
+    """Apply the viewer's changes to a parsed case file, keeping its comments.
+
+    Preview and save share this function, so what is shown is what is written.
+    """
+    if settings is not None:
+        if not isinstance(settings, dict) or set(settings) - set(EDITABLE):
+            raise CaseError("unexpected settings")
+        if "mesh" not in doc:
+            doc["mesh"] = tomlkit.table()
+        table = doc["mesh"]
+        table["mode"] = "auto"
+        for k in ("x", "y"):
+            if k in table:
+                del table[k]
+        for k in EDITABLE:
+            v = settings.get(k)
+            if v is not None:
+                table[k] = v
+            elif k in table:
+                del table[k]
+    if solids is not None:
+        _apply_solids(doc, solids)
+
+
+def _apply_solids(doc, solids):
+    """solids: [{was, name, min, max}]; 'was' is the name in the file, if any."""
+    def pair(v):
+        return (isinstance(v, list) and len(v) == 2
+                and all(isinstance(a, (int, float)) and not isinstance(a, bool) for a in v))
+    if not isinstance(solids, list) or not all(
+            isinstance(s, dict) and isinstance(s.get("name"), str)
+            and pair(s.get("min")) and pair(s.get("max")) for s in solids):
+        raise CaseError("unexpected solids")
+
+    names = {s.get("was"): s["name"] for s in solids if s.get("was")}
+    old = [str(t.get("name", f"solid{k + 1}")) for k, t in enumerate(doc.get("solid", []))]
+    for k in reversed(range(len(old))):
+        if old[k] not in names:
+            del doc["solid"][k]
+    kept = [n for n in old if n in names]
+    for k, name in enumerate(kept):
+        new = next(s for s in solids if s.get("was") == name)
+        table = doc["solid"][k]
+        for key in ("name", "min", "max"):
+            if key not in table or table[key] != new[key]:
+                table[key] = new[key]
+    added = [s for s in solids if s.get("was") not in kept]
+    if added and not kept:
+        if "solid" in doc:
+            del doc["solid"]
+        doc["solid"] = tomlkit.aot()
+    for s in added:
+        t = tomlkit.table()
+        t.update({"name": s["name"], "shape": "rect", "min": s["min"], "max": s["max"]})
+        t.add(tomlkit.nl())
+        doc["solid"].append(t)
+    if not solids and "solid" in doc:
+        del doc["solid"]
+
+    # Monitors follow renamed solids and go away with deleted ones.
+    monitors = doc.get("output", {}).get("monitors")
+    if monitors is not None:
+        new = []
+        for m in monitors:
+            kind, _, target = str(m).partition(":")
+            if kind == "forces" and target in old:
+                if target in names:
+                    new.append(f"forces:{names[target]}")
+            else:
+                new.append(str(m))
+        if not any(m.startswith("forces:") for m in new):
+            new = [m for m in new if m != "strouhal"]
+        if new != [str(m) for m in monitors]:
+            doc["output"]["monitors"] = new
 
 
 def _payload(case):
@@ -45,25 +108,6 @@ def _payload(case):
                         "temperature": b.temperature} for b in case.boundaries],
         "settings": {"mode": s.mode, **{k: getattr(s, k) for k in EDITABLE}},
         "mesh": m, "report": meshmod.report(case, m)}
-
-
-def write_settings(path: Path, settings: dict):
-    """Update [mesh] in the case file, keeping comments and everything else."""
-    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
-    if "mesh" not in doc:
-        doc["mesh"] = tomlkit.table()
-    table = doc["mesh"]
-    table["mode"] = "auto"
-    for k in ("x", "y"):
-        if k in table:
-            del table[k]
-    for k in EDITABLE:
-        v = settings.get(k)
-        if v is not None:
-            table[k] = v
-        elif k in table:
-            del table[k]
-    meshmod.write_text(path, tomlkit.dumps(doc))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -122,22 +166,30 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed() or self.headers.get("Content-Type") != "application/json":
             return self._send(403, {"problems": ["forbidden"]})
         try:
-            settings = json.loads(raw)["settings"]
-        except (ValueError, KeyError, TypeError):
+            body = json.loads(raw)
+            edits = body.get("settings"), body.get("solids")
+        except (ValueError, AttributeError):
             return self._send(400, {"problems": ["bad request"]})
         if self.path == "/api/mesh":
-            return self._answer(lambda: _payload(_with_settings(load_case(self.case_ref), settings)))
+            return self._answer(lambda: _payload(self._edited(edits)[0]))
         if self.path == "/api/save":
-            return self._answer(lambda: self._save(settings))
+            return self._answer(lambda: self._save(edits))
         self._send(404, {"problems": ["not found"]})
 
-    def _save(self, settings):
-        case = _with_settings(load_case(self.case_ref), settings)
-        meshmod.build(case)                       # never write settings that fail to mesh
-        if settings is not None:
-            write_settings(case.path, settings)
-            case = load_case(self.case_ref)
-        out = _payload(case)
+    def _edited(self, edits):
+        path = Path(self.case_ref)
+        try:
+            doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+        except (TOMLKitError, UnicodeDecodeError) as e:
+            raise CaseError(f"{path}: {e}") from None
+        apply_edits(doc, *edits)
+        return parse_case(doc.unwrap(), path), tomlkit.dumps(doc)
+
+    def _save(self, edits):
+        case, text = self._edited(edits)
+        out = _payload(case)                      # a case that cannot be meshed is never written
+        if edits != (None, None):
+            meshmod.write_text(case.path, text)
         folder = meshmod.run_dir(case)
         meshmod.save(case, out["mesh"], out["report"], folder)
         out["saved"] = str((folder / "mesh.json").relative_to(ROOT))

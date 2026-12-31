@@ -76,3 +76,43 @@ def test_foreign_requests_are_refused(serve):
     assert call("/api/case", Host="evil.example")[0] == 403
     assert call("/api/save", {"settings": SETTINGS}, Origin="http://evil.example")[0] == 403
     assert call("/")[0] == 200
+
+
+def solids_of(path):
+    return {s.name: (s.min, s.max) for s in load_case(path).solids}
+
+
+def test_edit_solids(serve):
+    path, call = serve("two_obstacles")
+    solids = [{"was": "front", "name": "lead", "min": [1.0, 0.25], "max": [1.2, 0.5]},
+              {"was": None, "name": "new", "min": [2.5, 0.0], "max": [2.75, 0.3]}]
+    before = path.read_text()
+    assert call("/api/mesh", {"settings": SETTINGS, "solids": solids})[0] == 200
+    assert path.read_text() == before
+    status, saved = call("/api/save", {"settings": SETTINGS, "solids": solids})
+    assert status == 200
+    assert solids_of(path) == {"lead": ((1.0, 0.25), (1.2, 0.5)), "new": ((2.5, 0.0), (2.75, 0.3))}
+    case = load_case(path)
+    assert case.monitors == ["forces:lead"]             # renamed and deleted ones followed
+    assert mesh.build(case) == saved["mesh"]
+    assert "# Two square cylinders in tandem" in path.read_text()
+
+
+def test_solids_can_be_removed_and_added_from_scratch(serve):
+    path, call = serve("square_cylinder")
+    assert call("/api/save", {"settings": SETTINGS, "solids": []})[0] == 200
+    assert solids_of(path) == {} and load_case(path).monitors == []
+    box = [{"was": None, "name": "box", "min": [1, 0.5], "max": [1.25, 0.75]}]
+    assert call("/api/save", {"settings": SETTINGS, "solids": box})[0] == 200
+    assert solids_of(path) == {"box": ((1.0, 0.5), (1.25, 0.75))}
+
+
+def test_invalid_solids_are_not_saved(serve):
+    path, call = serve("two_obstacles")
+    before = path.read_text()
+    good = {"was": "front", "name": "front", "min": [1.0, 0.4], "max": [1.2, 0.5]}
+    for bad in ([good, {**good, "was": None, "name": "over"}], [{**good, "max": [9, 9]}],
+                [{**good, "name": "a/b"}], [{**good, "min": [None, 0]}], "x"):
+        status, body = call("/api/save", {"settings": SETTINGS, "solids": bad})
+        assert status == 422 and body["problems"], bad
+    assert path.read_text() == before
