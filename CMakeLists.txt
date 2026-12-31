@@ -113,3 +113,15 @@ if(OpenMP_CXX_FOUND)
         target_link_libraries(${t} PRIVATE OpenMP::OpenMP_CXX)
     endforeach()
 endif()
+
+# ---------------------------------------------------------------------------
+# Tests: ctest --test-dir build_cmake  (Python tests also run operator_verify)
+# ---------------------------------------------------------------------------
+enable_testing()
+find_program(NS_PYTHON python3 PATHS ${CMAKE_SOURCE_DIR}/.venv/bin NO_DEFAULT_PATH)
+if(NOT NS_PYTHON)
+    find_program(NS_PYTHON python3)
+endif()
+add_test(NAME python_tests
+    COMMAND ${NS_PYTHON} -m pytest -q tests
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
