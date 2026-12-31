@@ -111,13 +111,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"problems": ["not found"]})
 
     def do_POST(self):
-        if not self._allowed() or self.headers.get("Content-Type") != "application/json":
-            return self._send(403, {"problems": ["forbidden"]})
+        # Read the body even when refusing: closing early would reset the connection.
         try:
             n = int(self.headers.get("Content-Length", 0))
             if not 0 <= n <= 100_000:
                 raise ValueError
-            settings = json.loads(self.rfile.read(n))["settings"]
+            raw = self.rfile.read(n)
+        except ValueError:
+            return self._send(400, {"problems": ["bad request"]})
+        if not self._allowed() or self.headers.get("Content-Type") != "application/json":
+            return self._send(403, {"problems": ["forbidden"]})
+        try:
+            settings = json.loads(raw)["settings"]
         except (ValueError, KeyError, TypeError):
             return self._send(400, {"problems": ["bad request"]})
         if self.path == "/api/mesh":
