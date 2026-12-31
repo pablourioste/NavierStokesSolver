@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 env:
-  EMSDK_VERSION: "4.0.15"
+  EMSDK_VERSION: "7.0.5"
 
 jobs:
   build:
