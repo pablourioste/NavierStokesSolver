@@ -6,7 +6,7 @@ Usage:
 
 `scenario` is the output/<scenario>/ folder (default: square_cylinder); a
 sub-folder such as square_cylinder_breuer/grid_study/D20 also works. The
-benchmark variant `square_cylinder_breuer` (input/square_cylinder_breuer/)
+benchmark variant `square_cylinder_breuer` (cases/square_cylinder_breuer/)
 reproduces Breuer et al. (2000) and is compared against it; the default
 scenario is compared, for orientation only, against Sohankar et al. (1998).
 See docs/scenarios/square_cylinder_benchmarks.md.
@@ -43,7 +43,7 @@ import nsplot as ns
 REFERENCES = {
     # Sohankar, Norberg & Davidson (1998), IJNMF 26:39-56, Table III:
     # uniform inflow, slip side walls, blockage 5 %. Different set-up from
-    # input/square_cylinder/, so indicative only.
+    # cases/square_cylinder/, so indicative only.
     "square_cylinder": {
         "label": r"Sohankar et al. (1998), $\beta = 5\,\%$",
         "unsteady": {100: (0.146, 1.460, 0.139),     # Re -> (St, mean C_D, rms C_L)
@@ -411,8 +411,7 @@ def main():
     ns.apply_style()
     re_list = ns.list_cases(SCENARIO, "Re")
     if not re_list:
-        raise SystemExit(f"No output/{SCENARIO}/Re_<N>/ folders found — run the solver "
-                         f"with input/scenario.txt = {SCENARIO} first.")
+        raise SystemExit(f"No output/{SCENARIO}/Re_<N>/ folders found.")
     print(f"{SCENARIO}, cases: {re_list}")
 
     rows = []

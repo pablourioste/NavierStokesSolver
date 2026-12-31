@@ -5,7 +5,7 @@ import numpy as np
 
 
 def segment(n: int, length: float, beta: float, offset: float) -> list[float]:
-    # Operation order follows MeshConfig::generate_stretched_coords so that
+    # Operation order follows the original generator so that
     # migrated cases reproduce their grids to round-off.
     if abs(beta) < 1e-6:
         delta = length / float(n)

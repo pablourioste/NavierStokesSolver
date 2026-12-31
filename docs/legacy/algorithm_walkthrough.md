@@ -1,10 +1,15 @@
 # NavierStokesSolver — Algorithm Walkthrough
 
+> **Original driver.** This page describes the program that this repository used
+> before the `ns` command. Its code is kept under the git tag `original-driver`;
+> file names and line numbers refer to that version. For the current code see
+> [../README.md](../README.md).
+
 A 2D incompressible-flow solver using **Chorin's projection method** on a
 staggered MAC grid. This document follows the core algorithm through the code
 for the **lid-driven cavity**, function by function. The other scenarios (the
 Differentially Heated Cavity and the Square Cylinder) reuse the same core; see
-[theory/solver.md](../theory/solver.md) and [scenarios/](../scenarios/) for what they
+[theory/solver.md](../theory/solver.md) and [scenarios/](../scenarios) for what they
 add.
 
 ---
@@ -55,7 +60,7 @@ The solver integrates the 2D incompressible Navier–Stokes equations:
 ## 2. File layout
 
 Only the files used by the core algorithm are listed; the full tree is in the
-[README](../../README.md#repository-layout) and in [code_map.md](code_map.md).
+[README](../../README.md#repository-layout) and in [code_map.md](../reference/code_map.md).
 
 ```
 NavierStokesSolver/
@@ -151,7 +156,7 @@ advance:
 
 ## 4. Main data structures
 
-Defined in [src/mesh/Mesh_config.h](../../src/mesh/Mesh_config.h).
+Defined in `src/mesh/Mesh_config.h`.
 
 ### `InternalCell` — internal cell of the fluid domain
 ```cpp
@@ -248,7 +253,7 @@ corrected so that its divergence is zero.
 
 ## 6. Mesh generation — MeshGenerator
 
-File: [src/mesh/MeshGenerator.cpp](../../src/mesh/MeshGenerator.cpp)
+File: `src/mesh/MeshGenerator.cpp`
 
 ### `generate_mesh()` — pressure (P) mesh
 Builds the base N×M mesh of pressure cells.
@@ -285,7 +290,7 @@ lid      NORTH   0       9999  WALL_FIXED_VALUE   1.0
 south    SOUTH   0       9999  WALL               0.0
 ```
 and fills the `bound_west`, `bound_east`, `bound_south`, `bound_north` vectors
-of `GridData`. The index range is half-open, `[START, END)`.
+of `GridData`. The index range is half-open, `START, END)`.
 
 ### `export_mesh_to_VTK(GridData, filename)` — export for ParaView
 Writes the mesh as a VTK rectilinear grid: `output/<scenario>/mesh/mesh_P.vtk`,
@@ -308,7 +313,7 @@ All of them take `const GridData&` references and work with the alias
 
 ### 7.1 LaplaceOperator — ∇²p (P → P)
 
-File: [src/operators/LaplaceOperator.hpp](../../src/operators/LaplaceOperator.hpp)
+File: [src/operators/LaplaceOperator.hpp
 
 Discretises the Laplace operator on the pressure mesh with a 2nd-order FVM.
 
@@ -339,7 +344,7 @@ skipped. An `OUTLET` face instead gets a Dirichlet pressure contribution
 
 ### 7.2 GradientOperator — ∇p (P → U, V)
 
-File: [src/operators/GradientOperator.hpp](../../src/operators/GradientOperator.hpp)
+File: `src/operators/GradientOperator.hpp`
 
 Discretises the pressure gradient from the P mesh onto the staggered U/V
 meshes with 2nd-order central finite differences.
@@ -371,7 +376,7 @@ integration-by-parts identity, checked in Suite 8).
 
 ### 7.3 DivergenceOperator — ∇·u (U, V → P)
 
-File: [src/operators/DivergenceOperator.hpp](../../src/operators/DivergenceOperator.hpp)
+File: `src/operators/DivergenceOperator.hpp`
 
 Discretises the velocity divergence by integrating the net flux over each P
 cell with the FVM.
@@ -403,7 +408,7 @@ position (`xvc[k-1]`), not at the centroid, for the divergence to be exact
 
 ### 7.4 DiffusionOperator — ν∇²u (U, V → U, V)
 
-File: [src/operators/DiffusionOperator.hpp](../../src/operators/DiffusionOperator.hpp)
+File: `src/operators/DiffusionOperator.hpp`
 
 Discretises the viscous terms ν∇²u and ν∇²v on the staggered meshes with
 2nd-order finite differences on a non-uniform mesh.
@@ -462,14 +467,14 @@ D·(G·φ) + (L·φ)/V = 0    (consistency of the Laplacian with D and G)
 
 ## 8. Predictor step — MomentumSolver
 
-Files: [src/MomentumSolver.hpp](../../src/MomentumSolver.hpp) / [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp)
+Files: `src/MomentumSolver.hpp` / `src/MomentumSolver.cpp`
 
 Implements Chorin's **predictor step**: advances the velocities with diffusion
 and convection, ignoring the pressure gradient.
 
 ### Constructor `MomentumSolver(pMesh, uMesh, vMesh, nu, scheme)`
 
-1. Reads the boundary values from `pMesh.bound_*` through `wall_ghosts()` ([WallGhost.hpp](../../src/mesh/WallGhost.hpp)), node by node.
+1. Reads the boundary values from `pMesh.bound_*` through `wall_ghosts()` (`WallGhost.hpp`), node by node.
 2. Builds the member `DiffusionOperator diffOp_` with the extracted wall values:
    - `u_ghost_north_` (lid or no-slip), `u_ghost_south_` (no-slip)
    - `v_ghost_west_`, `v_ghost_east_` (no-slip)
@@ -538,7 +543,7 @@ computed **before any update**, always from the `u^n` values.
 
 ## 9. Corrector step — PressurePoissonSystem
 
-Files: [src/PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp) / [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp)
+Files: `src/PressurePoissonSystem.hpp` / `src/PressurePoissonSystem.cpp`
 
 Solves the **pressure Poisson equation (PPE)** and projects the velocity onto
 the divergence-free subspace. The class delegates to the operators of
@@ -618,7 +623,7 @@ Boundary nodes are not corrected.
 
 ## 10. Linear solvers — solver_sparse
 
-Files: [src/solver/sparse/solver_class_sparse.hpp](../../src/solver/sparse/solver_class_sparse.hpp) / [solver_sparse.cpp](../../src/solver/sparse/solver_sparse.cpp)
+Files: `src/solver/sparse/solver_class_sparse.hpp` / `solver_sparse.cpp`
 
 ### `Vector` type and CSR format
 ```cpp
@@ -657,7 +662,7 @@ iteration count to ~5–20 in quasi-steady flow.
 
 ## 11. Main loop — main.cpp
 
-File: [src/main.cpp](../../src/main.cpp)
+File: `src/main.cpp`
 
 ### Parameters read from the input files
 
@@ -808,8 +813,8 @@ main()
 ## 13. Operator verification
 
 Executable: `./build/operator_verify`  
-Source: [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp)  
-Detailed documentation: [operators_verification.md](operators_verification.md)
+Source: `src/verification/verify_operators.cpp`  
+Detailed documentation: [operators_verification.md](../reference/operators_verification.md)
 
 The verification program uses the **Method of Manufactured Solutions (MMS)**:
 a smooth analytical function is chosen, sampled on the mesh, the discrete

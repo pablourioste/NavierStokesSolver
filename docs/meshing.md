@@ -5,7 +5,7 @@ a mesh with a quality report, runs the solver on it and draws the results.
 
 ```bash
 .venv/bin/pip install -r requirements.txt   # once
-bash run.sh build                           # once, builds build/nssolve
+./ns build                                  # once, compiles the solver
 ./ns new my_case                            # copy a case as a starting point
 ./ns check my_case                          # validate it without meshing
 ./ns view my_case                           # see it, tune the mesh, save

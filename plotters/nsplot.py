@@ -8,7 +8,7 @@ Style
     save(fig, ...)  writes <name>.pdf (vector, for LaTeX documents) and
                     <name>.png (300 dpi, for the README / slides).
 
-Output layout (written by the solver, see src/main.cpp)
+Output layout (validated runs of the original driver)
     output/<scenario>/mesh/                    mesh_P/U/V.vtk, obstacle_mask.vtk
     output/<scenario>/<Re_N|Ra_N>/fields/      VTK fields
     output/<scenario>/<Re_N|Ra_N>/data/        CSV profiles / metrics

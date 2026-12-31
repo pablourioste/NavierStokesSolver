@@ -1,5 +1,10 @@
 # Differentially Heated Cavity (DHC) — Implementation Documentation
 
+> **Original driver.** This page describes the program that this repository used
+> before the `ns` command. Its code is kept under the git tag `original-driver`;
+> file names and line numbers refer to that version. For the current code see
+> [../README.md](../README.md).
+
 > Companion to the scenario page
 > [../scenarios/differentially_heated_cavity.md](../scenarios/differentially_heated_cavity.md),
 > which has the boundary conditions, settings and validation results. This
@@ -12,8 +17,8 @@ flows** from the input files → the mesh and its discretization (including
 
 The code fully reuses the *Lid-Driven Cavity* solver. The DHC is a **mode**
 activated by a single flag, adding two modular pieces: the energy equation
-([EnergySolver.cpp](../../src/EnergySolver.cpp)) and the Boussinesq buoyancy term
-([Buoyancy.hpp](../../src/Buoyancy.hpp)). **No core file (momentum, pressure,
+(`EnergySolver.cpp`) and the Boussinesq buoyancy term
+(`Buoyancy.hpp`). **No core file (momentum, pressure,
 operators) was modified** to support the DHC.
 
 ---
@@ -48,8 +53,8 @@ $$
 
 where `θ` is the non-dimensional temperature. This appears directly in the code:
 
-- In [main.cpp:305-306](../../src/main.cpp#L305-L306): `if (energy_on) nu = Pr;`
-- In [Buoyancy.hpp:34](../../src/Buoyancy.hpp#L34): `const double coeff = dt * Ra * Pr;`
+- In `main.cpp:305-306`: `if (energy_on) nu = Pr;`
+- In `Buoyancy.hpp:34`: `const double coeff = dt * Ra * Pr;`
 
 ### 1.3 Energy (temperature advection–diffusion)
 
@@ -59,9 +64,9 @@ $$
 $$
 
 With thermal diffusivity `α = 1` in the Ra–Pr scaling
-([main.cpp:337](../../src/main.cpp#L337), `alpha=1.0` is passed to `EnergySolver`).
+(`main.cpp:337`, `alpha=1.0` is passed to `EnergySolver`).
 The equation is stated literally in the header of
-[EnergySolver.hpp:14](../../src/EnergySolver.hpp#L14):
+`EnergySolver.hpp:14`:
 
 ```
 d(theta)/dt + (u . grad) theta = alpha * laplacian(theta)
@@ -79,11 +84,11 @@ d(theta)/dt + (u . grad) theta = alpha * laplacian(theta)
 
 ## 2. Problem selection: how the DHC is activated
 
-The active scenario is chosen in [input/scenario.txt](../../input/scenario.txt)
+The active scenario is chosen in `input/scenario.txt`
 (`scenario = differentially_heated_cavity`), which makes `main()` read every other
 file from `input/differentially_heated_cavity/`. The energy equation is then
 enabled by the integer flag in
-[input/differentially_heated_cavity/sim_params.txt](../../input/differentially_heated_cavity/sim_params.txt);
+`input/differentially_heated_cavity/sim_params.txt`;
 both conditions must hold:
 
 ```text
@@ -94,17 +99,17 @@ Pr = 0.71            # Prandtl number (used only if solve_energy = 1)
 
 Flag flow:
 
-1. [`MeshConfig::get_sim_params`](../../src/mesh/MeshGenerator.cpp#L764) reads the
+1. `MeshConfig::get_sim_params` reads the
    file and `update_parameter` assigns `solve_energy` and `Pr` to the class
-   members ([MeshGenerator.cpp:813-815](../../src/mesh/MeshGenerator.cpp#L813-L815)).
-2. In [main.cpp:222-223](../../src/main.cpp#L222-L223):
+   members (`MeshGenerator.cpp:813-815`).
+2. In `main.cpp:222-223`:
    `const bool energy_on = (scenario == Scenario::DIFFERENTIALLY_HEATED_CAVITY) && (myConfig.solve_energy != 0);`
    (the scenario itself comes from `input/scenario.txt`).
 3. If `energy_on`:
    - The Rayleigh numbers to sweep are read from `rayleigh_cases.txt`
-     ([main.cpp:230](../../src/main.cpp#L230)).
+     (`main.cpp:230`).
    - **Temperature** boundary conditions are loaded from `boundaries_T.txt`
-     ([main.cpp:231](../../src/main.cpp#L231)).
+     (`main.cpp:231`).
    - The case loop iterates over **Rayleigh** instead of Reynolds.
 
 ---
@@ -112,16 +117,16 @@ Flag flow:
 ## 3. The input files and what each controls
 
 Everything in `input/differentially_heated_cavity/`. `main()` reads them at startup in this order
-([main.cpp:149-157](../../src/main.cpp#L149-L157)):
+(`main.cpp:149-157`):
 
 | File | Read by | Controls |
 |------|---------|----------|
-| [data.txt](../../input/differentially_heated_cavity/data.txt) | `get_data` | Geometry: `L_domain`, `H_domain`, depth `W_depth`, and the NW/NE/SW/SE nodes that split the domain into zones |
-| [stretch.txt](../../input/differentially_heated_cavity/stretch.txt) | `get_stretch` | Cell count per zone and the **stretching β** (refinement) |
-| [sim_params.txt](../../input/differentially_heated_cavity/sim_params.txt) | `get_sim_params` | `dt`, `rho`, `U_lid`, `max_steps`, `ss_tol`, **`solve_energy`**, **`Pr`** (a `nu` line is ignored: `nu = Pr` in this scenario) |
-| [boundaries.txt](../../input/differentially_heated_cavity/boundaries.txt) | `define_boundaries` | **Velocity** boundary conditions |
-| [boundaries_T.txt](../../input/differentially_heated_cavity/boundaries_T.txt) | `define_temperature_boundaries` | **Temperature** boundary conditions (DHC only) |
-| [rayleigh_cases.txt](../../input/differentially_heated_cavity/rayleigh_cases.txt) | `read_rayleigh_cases` | List of Rayleigh numbers to sweep |
+| `data.txt` | `get_data` | Geometry: `L_domain`, `H_domain`, depth `W_depth`, and the NW/NE/SW/SE nodes that split the domain into zones |
+| `stretch.txt` | `get_stretch` | Cell count per zone and the **stretching β** (refinement) |
+| `sim_params.txt` | `get_sim_params` | `dt`, `rho`, `U_lid`, `max_steps`, `ss_tol`, **`solve_energy`**, **`Pr`** (a `nu` line is ignored: `nu = Pr` in this scenario) |
+| `boundaries.txt` | `define_boundaries` | **Velocity** boundary conditions |
+| `boundaries_T.txt` | `define_temperature_boundaries` | **Temperature** boundary conditions (DHC only) |
+| `rayleigh_cases.txt` | `read_rayleigh_cases` | List of Rayleigh numbers to sweep |
 
 ### 3.1 `data.txt` — geometry
 
@@ -149,7 +154,7 @@ N_cells_center = 0      # empty zones
 
 The total number of cells is the sum of the three zones:
 `N_cells = N_cells_west + N_cells_center + N_cells_east`
-([MeshGenerator.cpp:158](../../src/mesh/MeshGenerator.cpp#L158)).
+(`MeshGenerator.cpp:158`).
 
 ### 3.3 `boundaries_T.txt` — thermal boundaries (the DHC's key)
 
@@ -165,7 +170,7 @@ This is the physical configuration that **defines** the differentially heated
 cavity: hot west wall, cold east wall, adiabatic top and bottom. The horizontal
 temperature gradient generates the buoyancy that drives the fluid.
 
-> Note: the `IDX_START IDX_END` range is **half-open** `[start, end)` (the loop
+> Note: the `IDX_START IDX_END` range is **half-open** `start, end)` (the loop
 > uses `k < idx_end`), which is why `0 9999` covers the entire wall.
 
 ---
@@ -175,7 +180,7 @@ temperature gradient generates the buoyancy that drives the fluid.
 ### 4.1 Staggered grid (MAC)
 
 **Three meshes** are generated from the pressure mesh
-([main.cpp:153-155](../../src/main.cpp#L153-L155)):
+([main.cpp:153-155):
 
 ```
 pMesh = generate_mesh();           // pressure and temperature θ (cell center)
@@ -185,9 +190,9 @@ vMesh = generate_v_mesh(pMesh);    // velocity v  (horizontal faces, M+1 in Y)
 
 - **p and θ** live at the **center** of each cell.
 - **u** lives on the vertical faces (the U mesh has `N+1` columns and shares P's
-  Y faces, [MeshGenerator.cpp:343](../../src/mesh/MeshGenerator.cpp#L343)).
+  Y faces, `MeshGenerator.cpp:343`).
 - **v** lives on the horizontal faces (the V mesh has `M+1` rows and shares P's
-  X faces, [MeshGenerator.cpp:400](../../src/mesh/MeshGenerator.cpp#L400)).
+  X faces, `MeshGenerator.cpp:400`).
 
 This layout is why `θ` is stored just like the pressure: the staggered
 velocities **are directly** the face-normal velocities of each P cell, with no
@@ -196,7 +201,7 @@ interpolation needed for the convective flux (see §6.2).
 ### 4.2 Stretching (refinement)
 
 Refinement is done with a `sinh` function in
-[`generate_stretched_coords`](../../src/mesh/MeshGenerator.cpp#L79). Idea:
+`generate_stretched_coords`. Idea:
 
 1. If `|β| < 1e-6` → **uniform mesh** (`Δx = L/num_cells`).
 2. If `β > 0` → refine **at the end** of the segment (`x = L`).
@@ -216,13 +221,13 @@ thin and where the Nusselt number is measured.
 
 The `offset` positions each zone (west/center/east) within the global domain, and
 then the segments are **merged** into `data.xvc` / `data.yvc`
-([MeshGenerator.cpp:208-237](../../src/mesh/MeshGenerator.cpp#L208-L237)).
+(`MeshGenerator.cpp:208-237`).
 
 ### 4.3 From coordinates to the geometry the solver uses
 
 After generating the faces (`xvc`, `yvc`), `generate_mesh` computes and stores in
 `GridData` everything the operators need
-([MeshGenerator.cpp:239-261](../../src/mesh/MeshGenerator.cpp#L239-L261)):
+(`MeshGenerator.cpp:239-261`):
 
 - `x[i]`, `y[j]` — cell **centroids** (includes ghost cells 0 and N+1).
 - `Se, Sw, Sn, Ss` — **face areas** (= `Δy·W_depth` or `Δx·W_depth`).
@@ -234,9 +239,9 @@ its fluxes and Laplacian (see §6).
 
 ### 4.4 Connectivity and temperature boundaries
 
-- [`build_connectivity`](../../src/mesh/MeshGenerator.cpp#L448) builds the neighbor
+- `build_connectivity` builds the neighbor
   table (E/W/N/S) and flags which cells touch a boundary.
-- [`define_temperature_boundaries`](../../src/mesh/MeshGenerator.cpp#L1086) creates
+- `define_temperature_boundaries` creates
   the parallel `bound_*_T` lists (west/east/north/south). It **copies the
   geometry** from the velocity lists `bound_*` and then overwrites only the
   `type` and `value` with what `boundaries_T.txt` says. Faces not mentioned
@@ -246,7 +251,7 @@ its fluxes and Laplacian (see §6).
 
 ## 5. The time loop: how the solver is fed step by step
 
-The heart is in [main.cpp:299-652](../../src/main.cpp#L299-L652). Each `caseVal` of
+The heart is in `main.cpp:299-652`. Each `caseVal` of
 the sweep is a Rayleigh number; inside, the time loop is:
 
 ```cpp
@@ -290,27 +295,27 @@ DHC couples in via external injection.
 
 ### 5.1 Initial condition
 
-- `u_star, v_star, p_sol = 0` ([main.cpp:327-329](../../src/main.cpp#L327-L329)).
+- `u_star, v_star, p_sol = 0` (`main.cpp:327-329`).
 - `T = 0.5` in all cells (mid-value between the hot wall θ=1 and the cold θ=0)
-  ([main.cpp:339](../../src/main.cpp#L339)).
+  (`main.cpp:339`).
 
 ---
 
 ## 6. The EnergySolver in detail
 
-File: [src/EnergySolver.cpp](../../src/EnergySolver.cpp). Solves
+File: `src/EnergySolver.cpp`. Solves
 `dθ/dt + (u·∇)θ = α∇²θ` on the **pressure mesh**. Its structure mirrors the
 `MomentumSolver`.
 
 ### 6.1 Construction: reading the temperature BCs
 
-`tRHS` ([EnergySolver.cpp:31](../../src/EnergySolver.cpp#L31)) reads the type and
+`tRHS` (`EnergySolver.cpp:31`) reads the type and
 value of each boundary face from `pMesh.bound_*_T`, so they can change along a
 side. An empty list means adiabatic.
 
 ### 6.2 The convective term (conservative finite volumes)
 
-In [`tRHS`](../../src/EnergySolver.cpp#L48), the face-normal velocities of the P
+In `tRHS`, the face-normal velocities of the P
 cell are **directly** the staggered velocities (no interpolation):
 
 ```cpp
@@ -323,7 +328,7 @@ const double v_s = v[vIdx(i, j  )];  // south face
 Fluxes use first-order **UPWIND** by default (recommended for high-Rayleigh
 stability) or **CDS** (central differences). With UPWIND, the value at each face
 is taken from the *upstream* cell
-([EnergySolver.cpp:101-105](../../src/EnergySolver.cpp#L101-L105)):
+(`EnergySolver.cpp:101-105`):
 
 ```cpp
 Fe = u_e * ((u_e >= 0.0) ? T_P : T_E) * Se;   // and similarly Fw, Fn, Fs
@@ -337,7 +342,7 @@ on boundary faces vanish and convection needs no temperature ghost.
 
 Second-order finite differences on the non-uniform mesh. At the walls the
 **image-cell method** is used
-([EnergySolver.cpp:59-78](../../src/EnergySolver.cpp#L59-L78)):
+(`EnergySolver.cpp:59-78`):
 
 - **Isothermal (Dirichlet):** `θ_ghost = 2·θ_wall − θ_P`
 - **Adiabatic (Neumann):** `θ_ghost = θ_P` (zero normal gradient)
@@ -352,7 +357,7 @@ The total RHS is `return diff - conv;`.
 
 ### 6.4 Time integration (Adams-Bashforth 2)
 
-In [`advance`](../../src/EnergySolver.cpp#L118): the **entire** RHS is computed from
+In `advance`: the **entire** RHS is computed from
 `θ^n` into a buffer (deferred-Euler style, so updating one cell does not
 contaminate its neighbors within the step), and then:
 
@@ -366,13 +371,13 @@ contaminate its neighbors within the step), and then:
 > `MomentumSolver`: same AB2 weights (`3/2`, `−1/2`), same Euler start and the
 > same deferred buffer. The `EnergySolver` was deliberately designed as a mirror
 > of the `MomentumSolver` for the scalar `θ`. Compare
-> [EnergySolver.cpp:128-134](../../src/EnergySolver.cpp#L128-L134) with
-> [MomentumSolver.cpp:380-390](../../src/MomentumSolver.cpp#L380-L390).
+> `EnergySolver.cpp:128-134` with
+> `MomentumSolver.cpp:380-390`.
 >
 > **Pressure is a different case**: it is not an evolution equation (no
 > `∂p/∂t`), but an **elliptic constraint**. At each step the Poisson equation
 > `∇²p = (ρ/dt)·∇·u*` is solved with Conjugate Gradient
-> ([main.cpp:385-386](../../src/main.cpp#L385-L386)) to enforce `∇·u = 0`. That is why it has
+> (`main.cpp:385-386`) to enforce `∇·u = 0`. That is why it has
 > **no AB2 weights and no `rhs_old`**: it is an implicit *solve* yielding the
 > instantaneous pressure, not a time march.
 >
@@ -386,7 +391,7 @@ contaminate its neighbors within the step), and then:
 
 ## 7. The buoyancy coupling (Buoyancy.hpp)
 
-[`addBuoyancy`](../../src/Buoyancy.hpp#L24) is header-only and applied as an
+`addBuoyancy` is header-only and applied as an
 explicit external increment on `v*`:
 
 ```cpp
@@ -413,7 +418,7 @@ Important details:
 ## 8. Validation and output
 
 When `energy_on`, at the end of each case
-([main.cpp:597-651](../../src/main.cpp#L597-L651)) the **de Vahl Davis (1983)**
+(`main.cpp:597-651`) the **de Vahl Davis (1983)**
 benchmark metrics are computed:
 
 - `u_max` on the vertical mid-plane (`x = L/2`).
@@ -432,7 +437,7 @@ Nu_avg /= H_domain;
 Outputs per case (in `output/differentially_heated_cavity/Ra_<value>/`):
 
 - `fields/{temperature,u_velocity,v_velocity,pressure}.vtk` (fields in
-  rectilinear VTK format, [main.cpp:440-444](../../src/main.cpp#L440-L444)).
+  rectilinear VTK format, `main.cpp:440-444`).
 - `data/dhc_metrics.csv` with `Ra, Pr, u_max, v_max, Nu_avg`.
 
 ---
@@ -486,12 +491,12 @@ rayleigh_cases.txt → read_rayleigh_cases → list of Ra
 
 | Piece | File |
 |-------|------|
-| Main loop and mode selection | [src/main.cpp](../../src/main.cpp) |
-| Mesh generation + stretching | [src/mesh/MeshGenerator.cpp](../../src/mesh/MeshGenerator.cpp) |
-| Mesh structures and config | [src/mesh/Mesh_config.h](../../src/mesh/Mesh_config.h) |
-| Energy equation (θ) | [src/EnergySolver.cpp](../../src/EnergySolver.cpp) · [.hpp](../../src/EnergySolver.hpp) |
-| Boussinesq buoyancy | [src/Buoyancy.hpp](../../src/Buoyancy.hpp) |
-| Momentum predictor | [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp) |
-| Pressure / projection | [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp) |
+| Main loop and mode selection | `src/main.cpp` |
+| Mesh generation + stretching | `src/mesh/MeshGenerator.cpp` |
+| Mesh structures and config | `src/mesh/Mesh_config.h` |
+| Energy equation (θ) | `src/EnergySolver.cpp` · `.hpp` |
+| Boussinesq buoyancy | `src/Buoyancy.hpp` |
+| Momentum predictor | `src/MomentumSolver.cpp` |
+| Pressure / projection | `src/PressurePoissonSystem.cpp` |
 ```
 </content>

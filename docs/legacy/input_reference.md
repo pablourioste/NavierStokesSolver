@@ -1,5 +1,10 @@
 # Input File Reference
 
+> **Original driver.** This page describes the program that this repository used
+> before the `ns` command. Its code is kept under the git tag `original-driver`;
+> file names and line numbers refer to that version. For the current code see
+> [../README.md](../README.md).
+
 Every input file and every key the solver reads. All files are plain text:
 `key = value` lines (spaces around `=` required), or whitespace-separated
 columns for the boundary and case files. Lines starting with `#` and empty
@@ -24,7 +29,7 @@ input/
 ```
 
 Per-scenario values and their meaning are discussed in each scenario page
-([scenarios/](scenarios/)).
+([scenarios/](../scenarios)).
 
 ---
 
@@ -56,7 +61,7 @@ of this file, so it does not need editing for those runs.
 | `node_SE_x`, `node_SE_y` | read but not used |
 
 The domain is split into 3×3 zones by these corners
-([theory/mesh.md §5](theory/mesh.md#5-zones-the-domain-is-split-into-a-33-grid-of-regions)):
+([theory/mesh.md §5](../theory/mesh.md#5-zones-the-domain-is-split-into-regions)):
 
 ```
  y = H ┌──────────┬──────────┬────────────┐
@@ -84,7 +89,7 @@ The domain is split into 3×3 zones by these corners
 | `beta_x_west`, `beta_x_center`, `beta_x_east` | stretching of each $x$ zone |
 | `beta_y_south`, `beta_y_center`, `beta_y_north` | stretching of each $y$ zone |
 
-Stretching ([theory/mesh.md §4](theory/mesh.md#4-mesh-stretching-refinement)):
+Stretching ([theory/mesh.md §4](../theory/mesh.md#4-mesh-stretching-refinement)):
 $\beta = 0$ uniform; $\beta > 0$ refines towards the **end** of the zone
 (larger $x$ or $y$); $\beta < 0$ towards the **start**; larger $|\beta|$
 means stronger refinement. Each zone is refined towards one end only.
@@ -96,7 +101,7 @@ means stronger refinement. Each zone is refined towards one end only.
 | `U_lid` | real | lid velocity; also the velocity scale in $\nu = U_{lid}L/Re$ | LDC |
 | `U_inf` | real | inflow velocity scale (uniform $U_\infty$ or parabolic $U_{\max}$); used in $\nu = U_\infty D/Re$, $C_D$, $C_L$, $St$ | cylinder |
 | `rho` | real | density (keep 1) | all |
-| `dt` | real | time step — limited by the explicit scheme, see [theory/equations.md §6](theory/equations.md#6-stability-of-the-explicit-scheme) | all |
+| `dt` | real | time step — limited by the explicit scheme, see [theory/equations.md §6](../theory/equations.md#6-stability-of-the-explicit-scheme) | all |
 | `max_steps` | int | maximum number of time steps per case | all |
 | `ss_tol` | real | stop when $\lVert u^{n+1}-u^n\rVert_\infty/\Delta t <$ `ss_tol` (checked every 100 steps); `0.0` disables the check | all |
 | `solve_energy` | 0/1 | energy equation on/off; only takes effect in the `differentially_heated_cavity` scenario | DHC |
@@ -104,7 +109,7 @@ means stronger refinement. Each zone is refined towards one end only.
 | `Re` | real | read but **not used**: $Re$ comes from `reynolds_cases.txt` | — |
 
 The viscosity is never read: it is derived per case from the swept number
-([theory/equations.md §2](theory/equations.md#2-non-dimensional-form-used-by-each-scenario)).
+([theory/equations.md §2](../theory/equations.md#2-non-dimensional-form-used-by-each-scenario)).
 
 ## `boundaries.txt` — velocity boundary conditions
 
@@ -119,7 +124,7 @@ half-open range of faces along the side (`0 9999` = the whole side). Types:
 `WALL`, `WALL_FIXED_VALUE`, `INLET`, `INLET_PARABOLIC`, `OUTLET`
 (`SYMMETRY` is parsed but acts as a no-slip wall). The pressure condition
 follows from the type. Meaning, allowed faces and implementation of each:
-[theory/boundary_conditions.md](theory/boundary_conditions.md).
+[theory/boundary_conditions.md](../theory/boundary_conditions.md).
 
 ## `boundaries_T.txt` — temperature boundary conditions (DHC)
 
@@ -149,5 +154,5 @@ $Re = 100, 200, \dots, 1000$ or $Ra = 10^3, 10^4, 10^5, 10^6$.
 
 A readable copy of Tables I and II of Ghia et al. (1982). The code does
 **not** read it: the same tables are embedded in
-[src/main.cpp](../src/main.cpp) (console printout) and
-[plotters/plot_results.py](../plotters/plot_results.py) (figures and errors).
+`src/main.cpp` (console printout) and
+[plotters/plot_results.py](../../plotters/plot_results.py) (figures and errors).

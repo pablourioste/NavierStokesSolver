@@ -1,10 +1,10 @@
-# Boundary Conditions — Types, Input Format and Implementation
+# Boundary Conditions — Types and Implementation
 
 This page is the single reference for **every boundary condition the solver
-supports**: how it is written in the input files, what it imposes on each
-variable ($u$, $v$, $p$, $\theta$), and where in the code it is enforced.
-The scenario pages ([../scenarios/](../scenarios/)) only list *which*
-conditions each problem uses and link back here.
+supports**: what it imposes on each variable ($u$, $v$, $p$, $\theta$) and where
+in the code it is enforced. How to write them in a case file is in
+[../meshing.md](../meshing.md#geometry). The scenario pages
+([../scenarios/](../scenarios/)) only list *which* conditions each problem uses.
 
 Related pages: [equations.md](equations.md) (the equations these conditions
 close), [mesh.md](mesh.md) (where the variables live on the staggered grid),
@@ -29,63 +29,26 @@ close), [mesh.md](mesh.md) (where the variables live on the staggered grid),
 
 ## 1. Where boundary conditions are specified
 
-| File | Controls | Read by |
-|---|---|---|
-| `input/<scenario>/boundaries.txt` | velocity (and, implicitly, pressure) on the four outer sides | [`MeshConfig::define_boundaries`](../../src/mesh/MeshGenerator.cpp#L996) |
-| `input/differentially_heated_cavity/boundaries_T.txt` | temperature on the four outer sides | [`MeshConfig::define_temperature_boundaries`](../../src/mesh/MeshGenerator.cpp#L1086) |
-| `input/square_cylinder*/obstacle.txt` | position of the solid obstacle (its surface is a no-slip wall) | `read_obstacle_bounds` in [main.cpp](../../src/main.cpp#L54) → [`MeshConfig::mark_solid_block`](../../src/mesh/MeshGenerator.cpp#L533) |
-
-Both `boundaries*.txt` files use the same line format:
-
-```
-# BOCO_NAME   FACE    IDX_START  IDX_END   TYPE               VALUE
-lid           NORTH   0          9999      WALL_FIXED_VALUE   1.0
-```
-
-| Column | Meaning |
-|---|---|
-| `BOCO_NAME` | free label (printed in the log, stored in `BoundaryFace::boco`) |
-| `FACE` | `WEST` ($x = 0$), `EAST` ($x = L$), `SOUTH` ($y = 0$), `NORTH` ($y = H$) |
-| `IDX_START IDX_END` | half-open range `[start, end)` of boundary faces along that side, 0-based (cell rows for WEST/EAST, cell columns for SOUTH/NORTH). `0 9999` = the whole side, whatever the mesh size (the end is clamped) |
-| `TYPE` | keyword from §2 |
-| `VALUE` | optional number (default 0.0); its meaning depends on `TYPE` |
-
-Lines starting with `#` and empty lines are ignored. Each face of the side
-gets its own `BoundaryFace` entry (`type`, `value`, position, area) in
-`GridData::bound_west/east/south/north` (velocity) or `bound_*_T`
-(temperature) — see [Mesh_config.h](../../src/mesh/Mesh_config.h).
+In `[[boundary]]` entries of `case.toml`, one per stretch of a side, and in
+`[[solid]]` entries for the surfaces of the solids. The mesher turns each entry
+into a range of faces in `mesh.json`. `load_case`
+([CaseSetup.cpp](../../src/core/CaseSetup.cpp)) gives every face its own
+`BoundaryFace`: `bound_west/east/south/north` for the velocity and `bound_*_T`
+for the temperature ([Grid.hpp](../../src/core/mesh/Grid.hpp)).
 
 ---
 
 ## 2. Boundary-condition types
 
-Keywords accepted in the `TYPE` column
-([`string_to_bc_enum`](../../src/mesh/MeshGenerator.cpp#L984)) and the
-`BCType` enum value they map to
-([Mesh_config.h](../../src/mesh/Mesh_config.h)):
+| In `case.toml` | `BCType` | $u_n$ (normal) | $u_t$ (tangential) | $p$ | $\theta$ |
+|---|---|---|---|---|---|
+| `wall` | `WALL_ADIABATIC`, or `WALL_FIXED_VALUE` if it moves | $0$ | `velocity`, 0 by default | $\partial p/\partial n = 0$ | `temperature`, or $\partial\theta/\partial n = 0$ |
+| `inlet` | `INLET` | `velocity`, uniform or $4U_{\max}(s-s_0)(s_1-s)/(s_1-s_0)^2$ | `velocity`, 0 by default | $\partial p/\partial n = 0$ | `temperature` |
+| `outlet` | `OUTLET` | corrected by the pressure | $\partial u_t/\partial n = 0$ | $p = 0$ | $\partial\theta/\partial n = 0$ |
+| `symmetry` | `SYMMETRY` | $0$ | $\partial u_t/\partial n = 0$ | $\partial p/\partial n = 0$ | $\partial\theta/\partial n = 0$ |
 
-| Keyword | `BCType` | Meaning of `VALUE` | Allowed faces | Used by |
-|---|---|---|---|---|
-| `WALL` | `WALL_ADIABATIC` | ignored | all | all scenarios (no-slip walls) |
-| `WALL_FIXED_VALUE` | `WALL_FIXED_VALUE` | tangential wall velocity (moving wall) | NORTH/SOUTH in practice | lid-driven cavity (the lid) |
-| `INLET` | `INLET` | uniform normal inflow velocity $U_\infty$ | WEST/EAST only | `square_cylinder` |
-| `INLET_PARABOLIC` | `INLET` (per-face value) | centreline velocity $U_{\max}$ | WEST/EAST only | `square_cylinder_breuer` |
-| `OUTLET` | `OUTLET` | must be 0 (see §5) | WEST/EAST only (velocity side) | both cylinder scenarios |
-| `SYMMETRY` | `SYMMETRY` | — | — | **not implemented: behaves as a no-slip wall** (§10) |
-| `WALL_ISOTHERMAL` | `WALL_ISOTHERMAL` | wall temperature $\theta_w$ | all | `boundaries_T.txt` only |
-| `WALL_ADIABATIC` | `WALL_ADIABATIC` | ignored | all | `boundaries_T.txt` (and as an alias of `WALL`) |
-
-What each type imposes on each variable:
-
-| Type | $u_n$ (normal velocity) | $u_t$ (tangential velocity) | $p$ | $\theta$ |
-|---|---|---|---|---|
-| `WALL` | $0$ | $0$ (no-slip) | $\partial p/\partial n = 0$ | — |
-| `WALL_FIXED_VALUE` | $0$ | `VALUE` | $\partial p/\partial n = 0$ | — |
-| `INLET` | `VALUE` | $0$ | $\partial p/\partial n = 0$ | — |
-| `INLET_PARABOLIC` | $4U_{\max}(y-y_0)(y_1-y)/H^2$ | $0$ | $\partial p/\partial n = 0$ | — |
-| `OUTLET` | $\partial u_n/\partial n = 0$ | $0$ (see §4) | $p = 0$ | — |
-| `WALL_ISOTHERMAL` | — | — | — | $\theta = $ `VALUE` |
-| `WALL_ADIABATIC` (in `boundaries_T.txt`) | — | — | — | $\partial\theta/\partial n = 0$ |
+$s$ runs along the side and $[s_0, s_1]$ is the open part of the inlet. In the
+`bound_*_T` lists a fixed temperature is `WALL_ISOTHERMAL`.
 
 ---
 
@@ -96,25 +59,17 @@ On the staggered grid the **normal** velocity of each outer side is stored
 EAST sides, $v$-nodes $l = 1$ and $l = M{+}1$ on the SOUTH and NORTH sides
 ([mesh.md §2](mesh.md#2-three-meshes-one-geometry)). These nodes are not
 unknowns: they are overwritten by
-[`MomentumSolver::applyBoundaryConditions`](../../src/MomentumSolver.cpp#L84)
+[`MomentumSolver::applyBoundaryConditions`](../../src/core/MomentumSolver.cpp)
 and the projection never corrects them.
 
-| Side | Node | Value set |
-|---|---|---|
-| WEST | $u_{1,j}$ | `INLET`: `bound_west[j-1].value`; `OUTLET`: $u_{2,j}$ (zero gradient); any wall: $0$ |
-| EAST | $u_{N+1,j}$ | `INLET`: `bound_east[j-1].value`; `OUTLET`: $u_{N,j}$ (zero gradient); any wall: $0$ |
-| SOUTH | $v_{i,1}$ | always $0$ |
-| NORTH | $v_{i,M+1}$ | always $0$ |
+| Type of the face | Value set, on any side |
+|---|---|
+| `wall`, `symmetry` | $0$ |
+| `inlet` | the inlet velocity of that face |
+| `outlet` | left to the projection, which corrects it with $p = 0$ beyond the face |
 
-- The WEST/EAST values are taken **face by face** (`bound_*[j-1]`), which is
-  what makes the parabolic inlet possible: `define_boundaries` stores
-  $4U_{\max}(y_f-y_0)(y_1-y_f)/H^2$ at each face centre $y_f$
-  ([MeshGenerator.cpp:1051-1065](../../src/mesh/MeshGenerator.cpp#L1051-L1065)).
-- SOUTH/NORTH are **always impermeable**: an `INLET` or `OUTLET` on those
-  sides is parsed but has no effect on $v$ (§10).
-- The zero-gradient outlet copies the last interior value
-  ($u_{N+1,j} = u_{N,j}$); it is refreshed every time the BCs are applied
-  (§8), so it follows the interior flow.
+Values are taken **face by face**, so conditions can change along a side and the
+inlet can have a profile.
 
 ---
 
@@ -146,14 +101,14 @@ $$
 > [../reference/development_log.md](../reference/development_log.md).
 
 The condition is chosen node by node in the `MomentumSolver` constructor by
-[`wall_ghosts`](../../src/mesh/WallGhost.hpp), so it can change along a side:
+[`wall_ghosts`](../../src/core/mesh/WallGhost.hpp), so it can change along a side:
 
 | Type of the face | Ghost of the tangential velocity |
 |---|---|
-| `WALL_FIXED_VALUE` | $2\,\phi_{wall} - \phi_P$ with $\phi_{wall}$ = `VALUE` (e.g. $U_{lid} = 1$) |
-| `WALL` | $-\phi_P$ |
-| `INLET` | $2\,\phi_{wall} - \phi_P$ with the tangential inlet velocity, 0 by default |
-| `SYMMETRY`, `OUTLET` | $\phi_P$: zero normal gradient |
+| moving `wall` | $2\,\phi_{wall} - \phi_P$ (e.g. $\phi_{wall} = U_{lid} = 1$) |
+| `wall` at rest | $-\phi_P$ |
+| `inlet` | $2\,\phi_{wall} - \phi_P$ with the tangential inlet velocity, 0 by default |
+| `symmetry`, `outlet` | $\phi_P$: zero normal gradient |
 
 A tangential node lies between two faces. A wall or inlet face wins over a free
 one, and two different fixed values are averaged by face width.
@@ -163,7 +118,7 @@ Consequences worth knowing:
 - After the projection, an outlet face is corrected with the pressure, with
   $p = 0$ at the ghost node beyond it, like any interior face. The outlet cells
   are therefore divergence-free too.
-- The original driver `mesh_gen` still imposes $v = 0$ at the outlet and copies
+- The original driver imposed $v = 0$ at the outlet and copied
   the normal velocity after the projection. `nssolve` reproduces that, and the
   original node positions ([mesh.md](mesh.md)), with `"original_scheme": true`
   in `run.json`. The regression tests use it. The cylinder outlet is far enough
@@ -175,7 +130,7 @@ Consequences worth knowing:
 
 Pressure needs no input line of its own: its condition follows from the type
 of each side, inside
-[`LaplaceOperator::assembleToTriplets`](../../src/operators/LaplaceOperator.cpp)
+[`LaplaceOperator::assembleToTriplets`](../../src/core/operators/LaplaceOperator.cpp)
 (called by `PressurePoissonSystem::assembleMatrix`).
 
 **Walls and inlets — homogeneous Neumann, $\partial p/\partial n = 0$.**
@@ -184,101 +139,87 @@ prescribed and is never corrected, so the pressure gradient across them must
 not act: the boundary face is simply left out of the stencil (no
 off-diagonal entry, no diagonal contribution).
 
-**Outlet — Dirichlet, $p = 0$ on the outlet face.** The face still
+**Outlet — Dirichlet, $p = 0$ beyond the outlet face.** The face still
 contributes $a_{face} = S/\Delta$ to the diagonal but gets no off-diagonal
-entry ([LaplaceOperator.cpp:66-95](../../src/operators/LaplaceOperator.cpp#L66-L95)).
-The right-hand-side term $-a_{face}\,p_{bc}$ is **not** added, i.e. the
-outlet pressure is always 0 whatever `VALUE` says — keep it at `0.0`.
+entry. The outlet pressure is always 0, so the right-hand side needs no term.
 
-**Reference pressure.** With Neumann conditions on every side (closed
-cavities) the matrix is singular — $p$ is defined up to a constant. The
-system is regularised by fixing $p = 0$ in cell 0 (the SOUTH-WEST corner
-cell) — zeroing row *and* column 0 to keep the matrix symmetric for CG
-([`LaplaceOperator::pinReference`](../../src/operators/LaplaceOperator.cpp#L113),
-called from [main.cpp:197-201](../../src/main.cpp#L197-L201), with
-`b[0] = 0` re-imposed every step at
-[main.cpp:378](../../src/main.cpp#L378)). The cylinder scenarios skip the
-pinning: the Dirichlet outlet already fixes the constant.
-
-| Scenario | Pressure on the sides | Reference | Linear solver |
-|---|---|---|---|
-| Lid-driven cavity | Neumann ×4 | pinned, $p_{(1,1)} = 0$ | CG |
-| Differentially heated cavity | Neumann ×4 | pinned, $p_{(1,1)} = 0$ | CG |
-| Square cylinder (both) | Neumann (inlet, walls, obstacle); Dirichlet $p = 0$ (outlet) | outlet | Jacobi-PCG |
+**Reference pressure.** Without an outlet the matrix is singular, because $p$ is
+defined up to a constant. `Simulation::run` then fixes $p = 0$ in the first
+fluid cell, zeroing its row *and* column so that the matrix stays symmetric
+([`LaplaceOperator::pinReference`](../../src/core/operators/LaplaceOperator.cpp)),
+and sets that entry of the right-hand side to 0 every step. With an outlet
+nothing is pinned.
 
 ---
 
 ## 6. Temperature (DHC only)
 
-Temperature $\theta$ lives at P-cell centres, like pressure. Its conditions
-are read from `boundaries_T.txt` into the parallel lists `bound_*_T`, which
-`define_temperature_boundaries` first fills with `WALL_ADIABATIC` copies of
-the velocity faces — **any side not listed is adiabatic**.
+Temperature $\theta$ lives at P-cell centres, like pressure. It is solved when
+`equations` includes `"energy"`. **A wall without `temperature` is adiabatic.**
 
-[`EnergySolver::tRHS`](../../src/EnergySolver.cpp#L48) applies them with the
+[`EnergySolver::tRHS`](../../src/core/EnergySolver.cpp) applies them with the
 same image method as the velocity
-([EnergySolver.cpp:59-75](../../src/EnergySolver.cpp#L59-L75)):
+([EnergySolver.cpp](../../src/core/EnergySolver.cpp)):
 
 | Type | Ghost value | Imposes |
 |---|---|---|
 | `WALL_ISOTHERMAL` | $\theta_{ghost} = 2\theta_w - \theta_P$, distance $2h$ | $\theta = \theta_w$ on the wall (Dirichlet) |
 | `WALL_ADIABATIC` | $\theta_{ghost} = \theta_P$ | $\partial\theta/\partial n = 0$ (no heat flux) |
 
-The convective flux through every outer face is zero because the wall-normal
-velocity is zero there, so convection needs no ghost. As for the velocity,
-the type and value are taken from the first face of each side (uniform along
-the side).
+Walls let no flow through, so they need no convective ghost. An inlet brings in
+fluid at its `temperature`, and an outlet carries out the temperature of the
+last cell. Type and value are taken face by face. The surface of a solid is
+isothermal if the solid has a `temperature`, and adiabatic otherwise.
 
 ---
 
 ## 7. Immersed solid obstacle (Square Cylinder only)
 
-The obstacle is not a boundary of the domain: it is a block of P-cells
-flagged `is_solid` inside the mesh
-([`mark_solid_block`](../../src/mesh/MeshGenerator.cpp#L533)). Its bounds
-from `obstacle.txt` are snapped to the nearest existing face coordinates, so
-the surface always coincides with cell faces; a warning is printed if the
-snap moves a bound by more than $10^{-6}$. The obstacle surface is a
-**no-slip, impermeable, adiabatic-for-pressure wall**:
+A solid is not a boundary of the domain: it is a block of P-cells flagged
+`is_solid` inside the mesh, each with the `solid_id` of its `[[solid]]`. The
+mesher puts a grid line on every edge, so the surface always coincides with cell
+faces. There can be several solids. Each surface is a **no-slip, impermeable
+wall**:
 
 | Variable | Treatment | Where |
 |---|---|---|
-| $u$, $v$ on the surface (normal) | $0$; nodes with exactly one solid neighbour cell ([`uNodeOnObstacleSurface`](../../src/mesh/ObstacleMask.hpp)) | `applyBoundaryConditions` |
+| $u$, $v$ on the surface (normal) | $0$; nodes with exactly one solid neighbour cell ([`uNodeOnObstacleSurface`](../../src/core/mesh/ObstacleMask.hpp)) | `applyBoundaryConditions` |
 | $u$, $v$ inside the solid | held at $0$, never evaluated | `applyBoundaryConditions`, `advance` skips them |
-| $u$, $v$ tangential | image ghost $\phi_{ghost} = -\phi_P$ (wall value 0) at distance $2h$ to the **facing** obstacle side (a solid neighbour to the east means the wall is the obstacle's west face, `obstacle_xmin`) | `uRHS`/`vRHS`, `DiffusionOperator` |
-| $p$ | Neumann: `mark_solid_block` sets `bc_* = true` on both sides of the interface, so the Laplacian skips those faces; solid cells get an identity row ($p = 0$, decoupled) | `LaplaceOperator` ([line 27](../../src/operators/LaplaceOperator.cpp#L27)) |
-| $\nabla\cdot u^*$ | 0 in solid cells | [DivergenceOperator.cpp:18](../../src/operators/DivergenceOperator.cpp#L18) |
+| $u$, $v$ tangential | image ghost $\phi_{ghost} = -\phi_P$ (wall value 0) at distance $2h$ to the **facing** side of the solid (a solid neighbour to the east means the wall is its west face) | `uRHS`/`vRHS`, `DiffusionOperator` |
+| $p$ | Neumann: `close_solid_interfaces` sets `bc_* = true` on both sides of the interface, so the Laplacian skips those faces; solid cells get an identity row ($p = 0$, decoupled) | `LaplaceOperator` ([line 27](../../src/core/operators/LaplaceOperator.cpp)) |
+| $\nabla\cdot u^*$ | 0 in solid cells | [DivergenceOperator.cpp](../../src/core/operators/DivergenceOperator.cpp) |
 
 The helpers deciding, at each stencil lookup, whether a neighbour is fluid,
 on the surface, or inside the solid are in
-[src/mesh/ObstacleMask.hpp](../../src/mesh/ObstacleMask.hpp). For the two
-cavity scenarios no cell is solid, so all of these branches are inactive.
+[src/core/mesh/ObstacleMask.hpp](../../src/core/mesh/ObstacleMask.hpp). Without solids
+all of these branches are inactive.
 
 ---
 
 ## 8. When the conditions are applied in a time step
 
 ```
-for each step (src/main.cpp, time loop):
+for each step (Simulation::run):
     momentum.advance(u, v, dt)                 # predictor: interior nodes only
+    addBuoyancy(...)                           # energy only, interior v* nodes
     momentum.applyBoundaryConditions(u*, v*)   # (1) BCs on u* BEFORE the PPE
-    addBuoyancy(...)                           # DHC only, interior v* nodes
     b = -(rho/dt) * div(u*) * V                # uses the boundary values set in (1)
-    p = CG/PCG solve(A, b)
+    p = solve(A, b)
     projectVelocity(p, ...)                    # corrects interior nodes only
     momentum.applyBoundaryConditions(u, v)     # (2) BCs on u^{n+1}
-    energy.advance(T, u, v, dt)                # DHC only, temperature ghosts inside
+    energy.advance(T, u, v, dt)                # energy only, temperature ghosts inside
 ```
 
-- Call **(1)** ([main.cpp:372](../../src/main.cpp#L372)) makes sure the
+- Call **(1)** ([Simulation.cpp](../../src/core/Simulation.cpp)) makes sure the
   divergence that drives the pressure equation sees the correct wall,
   inlet and outlet fluxes. Without it, the predictor's values on the
   obstacle surface leaked into the divergence of the neighbouring cells
   (a bug fixed during the cylinder validation, see
   [../reference/development_log.md](../reference/development_log.md)).
   For the cavities it changes nothing (the wall values are fixed).
-- Call **(2)** ([main.cpp:388](../../src/main.cpp#L388)) resets the
-  boundary nodes after the projection and refreshes the zero-gradient outlet.
+- Call **(2)** ([Simulation.cpp](../../src/core/Simulation.cpp)) resets the
+  boundary nodes after the projection. Outlets keep the velocity that the
+  projection gave them.
 - The tangential ghosts (§4) and temperature ghosts (§6) are not stored in
   the fields; they are evaluated inside the stencils every time.
 
@@ -286,13 +227,12 @@ for each step (src/main.cpp, time loop):
 
 ## 9. Summary per scenario
 
-| | WEST | EAST | SOUTH | NORTH | Obstacle |
+| | West | East | South | North | Solid |
 |---|---|---|---|---|---|
-| **Lid-driven cavity** | `WALL` | `WALL` | `WALL` | `WALL_FIXED_VALUE 1.0` | — |
-| **Diff. heated cavity**, velocity | `WALL` | `WALL` | `WALL` | `WALL` | — |
-| **Diff. heated cavity**, temperature | `WALL_ISOTHERMAL 1.0` | `WALL_ISOTHERMAL 0.0` | `WALL_ADIABATIC` | `WALL_ADIABATIC` | — |
-| **Square cylinder** (`square_cylinder`) | `INLET 1.0` | `OUTLET` | `WALL` | `WALL` | no-slip |
-| **Square cylinder, Breuer** (`square_cylinder_breuer`) | `INLET_PARABOLIC 1.0` | `OUTLET` | `WALL` | `WALL` | no-slip |
+| **Lid-driven cavity** | `wall` | `wall` | `wall` | `wall`, `velocity = [1.0, 0.0]` | — |
+| **Diff. heated cavity** | `wall`, `temperature = 1.0` | `wall`, `temperature = 0.0` | `wall` | `wall` | — |
+| **Square cylinder** | `inlet`, uniform | `outlet` | `wall` | `wall` | no-slip |
+| **Square cylinder, Breuer** | `inlet`, parabolic | `outlet` | `wall` | `wall` | no-slip |
 
 The scenario pages give the same conditions in mathematical form, with a
 sketch of the domain.
@@ -301,11 +241,8 @@ sketch of the domain.
 
 ## 10. Limitations (what is not implemented)
 
-These apply to `ns` cases; the original driver `mesh_gen` keeps its own input
-limits (openings on west and east only, one obstacle, no slip sides).
-
 | Limitation | Effect | Where to change it |
 |---|---|---|
 | Outlet pressure is always 0 | a convective outlet is not available | `LaplaceOperator` |
 | Heat is not solved inside solids | surfaces are isothermal or adiabatic | `EnergySolver` |
-| Only one rectangular obstacle, aligned with the mesh | no multiple bodies or curved shapes | `mark_solid_block` |
+| Solids are rectangles aligned with the mesh | no curved shapes | [geometry.py](../../python/nsflow/geometry.py) and the wall stencils |

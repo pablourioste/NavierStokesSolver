@@ -165,8 +165,7 @@ def main():
     ns.apply_style()
     ra_list = ns.list_cases(SCENARIO, "Ra")
     if not ra_list:
-        raise SystemExit(f"No output/{SCENARIO}/Ra_<N>/ folders found — run the solver "
-                         "with input/scenario.txt = differentially_heated_cavity first.")
+        raise SystemExit(f"No output/{SCENARIO}/Ra_<N>/ folders found.")
     print(f"Differentially heated cavity, cases: {ra_list}")
 
     cases, rows = [], []

@@ -12,7 +12,7 @@ The observed order p is the least-squares slope of log(error) vs log(h) over
 the two finest meshes, and is reported in the legend.
 
 Usage:
-    bash run.sh verify
+    build/operator_verify
     python3 plotters/plot_convergence.py
 """
 import os
@@ -74,7 +74,7 @@ def h_axis(ax):
 
 def main():
     if not os.path.exists(CSV_PATH):
-        sys.exit(f"{CSV_PATH} not found — run  bash run.sh verify  first.")
+        sys.exit(f"{CSV_PATH} not found — run  build/operator_verify  first.")
     ns.apply_style()
     df = pd.read_csv(CSV_PATH)
 

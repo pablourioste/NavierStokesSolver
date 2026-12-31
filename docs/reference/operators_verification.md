@@ -81,11 +81,11 @@ are set to zero — no contribution from outside the domain.
 **Singularity:** With all-Neumann BCs the system is singular (constant p is a null
 vector). `pinReference()` fixes p[0] = 0 to regularise.
 
-**C++ implementation:** [src/operators/LaplaceOperator.hpp](../../src/operators/LaplaceOperator.hpp)
-/ [.cpp](../../src/operators/LaplaceOperator.cpp)
+**C++ implementation:** [src/core/operators/LaplaceOperator.hpp](../../src/core/operators/LaplaceOperator.hpp)
+/ [.cpp](../../src/core/operators/LaplaceOperator.cpp)
 
 **Used by:**
-- [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp) — `assembleMatrix()` builds the
+- [src/core/PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp) — `assembleMatrix()` builds the
   identical FVM stencil for the PPE; `LaplaceOperator::assemble()` is the standalone form
 - [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp) — Suites 1, 5, 9, 10
 
@@ -113,11 +113,11 @@ centres, evaluated exactly at the shared face — the natural position of the U/
 **Boundary treatment:** Boundary U-nodes (k=1, k=N+1) and V-nodes (l=1, l=M+1)
 are set to zero in the output (velocity BCs are imposed elsewhere).
 
-**C++ implementation:** [src/operators/GradientOperator.hpp](../../src/operators/GradientOperator.hpp)
-/ [.cpp](../../src/operators/GradientOperator.cpp)
+**C++ implementation:** [src/core/operators/GradientOperator.hpp](../../src/core/operators/GradientOperator.hpp)
+/ [.cpp](../../src/core/operators/GradientOperator.cpp)
 
 **Used by:**
-- [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp) — `projectVelocity()` applies
+- [src/core/PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp) — `projectVelocity()` applies
   `-(dt/ρ) · G·p` to correct the predictor velocity
 - [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp) — Suites 2, 5, 8
 
@@ -153,11 +153,11 @@ result[pIdx(i,j)] = flux / V[i][j]        (units: 1/time)
 **Important:** The U/V fields must be sampled at the **face position** (not the node
 centroid) for boundary cells — see Suite 3 notes below.
 
-**C++ implementation:** [src/operators/DivergenceOperator.hpp](../../src/operators/DivergenceOperator.hpp)
-/ [.cpp](../../src/operators/DivergenceOperator.cpp)
+**C++ implementation:** [src/core/operators/DivergenceOperator.hpp](../../src/core/operators/DivergenceOperator.hpp)
+/ [.cpp](../../src/core/operators/DivergenceOperator.cpp)
 
 **Used by:**
-- [src/PressurePoissonSystem.cpp](../../src/PressurePoissonSystem.cpp) — `computeRHS()` evaluates
+- [src/core/PressurePoissonSystem.cpp](../../src/core/PressurePoissonSystem.cpp) — `computeRHS()` evaluates
   `−(ρ/dt)·V·D·u*`
 - [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp) — Suites 3, 5, 8
 
@@ -201,11 +201,11 @@ Similarly for v at i=1 (west) and i=N (east).
 - `u_ghost_north`, `u_ghost_south` — for the u-component (lid or no-slip)
 - `v_ghost_west`, `v_ghost_east` — for the v-component (always no-slip in lid cavity)
 
-**C++ implementation:** [src/operators/DiffusionOperator.hpp](../../src/operators/DiffusionOperator.hpp)
-/ [.cpp](../../src/operators/DiffusionOperator.cpp)
+**C++ implementation:** [src/core/operators/DiffusionOperator.hpp](../../src/core/operators/DiffusionOperator.hpp)
+/ [.cpp](../../src/core/operators/DiffusionOperator.cpp)
 
 **Used by:**
-- [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp) — holds a `DiffusionOperator diffOp_` member;
+- [src/core/MomentumSolver.cpp](../../src/core/MomentumSolver.cpp) — holds a `DiffusionOperator diffOp_` member;
   `uRHS()` and `vRHS()` call `diffOp_.diffuseU()` / `diffOp_.diffuseV()` per node
 - [src/verification/verify_operators.cpp](../../src/verification/verify_operators.cpp) — Suites 4, 6, 7
 
@@ -239,11 +239,11 @@ u at V-node (i,l):  u_interp = 0.25·(u[i,l-1] + u[i+1,l-1] + u[i,l] + u[i+1,l])
 **Note:** Convection is **not** a standalone class. It is implemented inline inside
 `MomentumSolver::uRHS()` and `MomentumSolver::vRHS()`.
 
-**C++ implementation:** [src/MomentumSolver.hpp](../../src/MomentumSolver.hpp)
-/ [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp) (private methods `uRHS`, `vRHS`)
+**C++ implementation:** [src/core/MomentumSolver.hpp](../../src/core/MomentumSolver.hpp)
+/ [src/core/MomentumSolver.cpp](../../src/core/MomentumSolver.cpp) (private methods `uRHS`, `vRHS`)
 
 **Used by:**
-- [src/MomentumSolver.cpp](../../src/MomentumSolver.cpp) — `advance()` applies Adams-Bashforth 2
+- [src/core/MomentumSolver.cpp](../../src/core/MomentumSolver.cpp) — `advance()` applies Adams-Bashforth 2
   time integration using `uRHS`/`vRHS`
 
 ---
@@ -433,7 +433,7 @@ guaranteed if any coefficient in the boundary treatment has an asymmetric implem
 
 ### Suite 10 — LaplaceOperator on a stretched mesh (first-order limitation)
 
-**Why:** Production runs use stretched grids (see each scenario's `input/<scenario>/stretch.txt`).
+**Why:** Production runs use stretched grids (see `[mesh]` in each `case.toml`).
 This suite exposes a limitation of the current FVM stencil on non-uniform meshes.
 
 **Grid mapping:** Uniform parameter ξ ∈ [0,1] → physical coordinate x via:

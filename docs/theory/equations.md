@@ -64,7 +64,7 @@ force with $\theta$ directly.
 
 All inputs are already non-dimensional ($\rho = 1$, reference length and
 velocity equal to 1). The swept number (Re or Ra) sets the coefficients
-below; the code derives them per case in [main.cpp:302-312](../../src/main.cpp#L302-L312).
+below; the code derives them in [run.py](../../python/nsflow/run.py).
 
 ### 2.1 Lid-driven cavity
 
@@ -98,7 +98,7 @@ Ra = \frac{g\beta_T\,\Delta T\,L^3}{\nu\,\alpha},\qquad Pr = \frac{\nu}{\alpha}
 $$
 
 Code: `nu = Pr`, `alpha = 1`, buoyancy increment `dt * Ra * Pr * theta`
-added to $v^*$ ([Buoyancy.hpp](../../src/Buoyancy.hpp)). The Rayleigh number
+added to $v^*$ ([Buoyancy.hpp](../../src/core/Buoyancy.hpp)). The Rayleigh number
 appears **only** in the buoyancy term. Velocities come out in units of
 $\alpha/L$, the units in which de Vahl Davis tabulates $u_{\max}$ and
 $v_{\max}$.
@@ -115,8 +115,7 @@ $$
 \qquad Re = \frac{U D}{\nu}
 $$
 
-Code: `nu = U_inf * D / Re`, with $D$ = `obstacle_xmax - obstacle_xmin`
-after snapping. Lengths in the input files are not divided by $D$
+Code: `nu = velocity * length / Re`, with `length` = $D$. Lengths in the case file are not divided by $D$
 ($D = 0.125$, $H = 1$), so the convective time unit is
 $t^* = tU/D = 8\,t$ for $D = 0.125$, $U = 1$.
 
@@ -191,9 +190,9 @@ see [../scenarios/square_cylinder.md](../scenarios/square_cylinder.md)).
 
 | Field | Equation type | Time advance | Code |
 |---|---|---|---|
-| $u, v$ | parabolic (evolution) | explicit Adams–Bashforth 2 | [`MomentumSolver::advance`](../../src/MomentumSolver.cpp#L359) |
-| $\theta$ | parabolic (evolution) | explicit Adams–Bashforth 2 | [`EnergySolver::advance`](../../src/EnergySolver.cpp#L118) |
-| $p$ | elliptic (constraint) | not time-integrated, solved each step | `PressurePoissonSystem` + `CG`/`PCG` |
+| $u, v$ | parabolic (evolution) | explicit Adams–Bashforth 2 | [`MomentumSolver::advance`](../../src/core/MomentumSolver.cpp) |
+| $\theta$ | parabolic (evolution) | explicit Adams–Bashforth 2 | [`EnergySolver::advance`](../../src/core/EnergySolver.cpp) |
+| $p$ | elliptic (constraint) | not time-integrated, solved each step | `PressurePoissonSystem` + `MicPcg` |
 
 $$
 \phi^{n+1} = \phi^n + \Delta t\left[\tfrac32 R(\phi^n) - \tfrac12 R(\phi^{n-1})\right]
@@ -212,12 +211,12 @@ $\phi^n$ before any node is updated.
 | Diffusion $\nu\nabla^2\mathbf{u}$, $\alpha\nabla^2\theta$ | central differences on the non-uniform grid, image ghosts at walls | 2 |
 | Convection $(\mathbf{u}\cdot\nabla)\mathbf{u}$ | central differences (CDS, default); first-order upwind available | 2 (CDS) |
 | Convection $\nabla\cdot(\mathbf{u}\theta)$ | conservative finite volume, first-order upwind (default) | 1 |
-| Pressure Laplacian | finite volume, 5-point | 2 (1 on stretched grids, see [mesh.md §4](mesh.md#4-mesh-stretching-refinement)) |
+| Pressure Laplacian | finite volume, 5-point | 2 (its own truncation error is 1 on stretched grids; the flow keeps 2, see [mesh.md §4](mesh.md#4-mesh-stretching-refinement)) |
 | Gradient, divergence | staggered central differences / face fluxes | 2 |
 
-The convection schemes are chosen in [main.cpp](../../src/main.cpp)
+The convection schemes are chosen in [Simulation.cpp](../../src/core/Simulation.cpp)
 (`MomentumSolver(..., nu)` uses the CDS default; `EnergySolver(..., UPWIND)`),
-not in the input files. Details of each stencil:
+not in the case file. Details of each stencil:
 [solver.md](solver.md) and
 [../reference/operators_verification.md](../reference/operators_verification.md).
 
@@ -239,7 +238,7 @@ the heated cavity, where $\nu = Pr$ and $\alpha = 1$ are $O(1)$: on a
 uniform 40×40 grid $h^2/8 \approx 8\times10^{-5}$, and the validated runs
 used $\Delta t = 2\times10^{-5}$. Refining or stretching the grid shrinks
 $h_{\min}$ and tightens the limit quadratically. A diverging run stops with
-an error and writes no fields ([main.cpp:415-420](../../src/main.cpp#L415-L420)).
+an error and writes no fields ([Simulation.cpp](../../src/core/Simulation.cpp)).
 
 ---
 
@@ -249,11 +248,11 @@ an error and writes no fields ([main.cpp:415-420](../../src/main.cpp#L415-L420))
 |---|---|---|
 | Stream function $\psi$ | $u = \partial\psi/\partial y$, $v = -\partial\psi/\partial x$, $\psi = 0$ at the SW corner, integrated exactly on the MAC grid | `stream_function` in [plotters/nsplot.py](../../plotters/nsplot.py) |
 | Vorticity $\omega$ | $\partial v/\partial x - \partial u/\partial y$ at cell corners | `vorticity` in [plotters/nsplot.py](../../plotters/nsplot.py) |
-| Mean Nusselt number (hot wall) | $\overline{Nu} = \frac{1}{H}\sum_j \frac{\theta_w - \theta_{1,j}}{x_{1} - x_w}\,\Delta y_j$ | [main.cpp:628-640](../../src/main.cpp#L628-L640) |
-| $u_{\max}$, $v_{\max}$ (DHC) | max $\lvert u\rvert$ on $x = L/2$, max $\lvert v\rvert$ on $y = H/2$ | [main.cpp:606-626](../../src/main.cpp#L606-L626) |
-| Drag / lift coefficients | $C_D = F_x / (\tfrac12\rho U^2 D\,W)$, $C_L = F_y / (\tfrac12\rho U^2 D\,W)$, pressure + viscous shear on the four obstacle faces | [ObstacleForces.cpp](../../src/postprocessing/ObstacleForces.cpp) |
+| Mean Nusselt number (hot wall) | $\overline{Nu} = \frac{1}{H}\sum_j \frac{\theta_w - \theta_{1,j}}{x_{1} - x_w}\,\Delta y_j$ | [Monitor.cpp](../../src/monitors/Monitor.cpp) |
+| $u_{\max}$, $v_{\max}$ (DHC) | max $\lvert u\rvert$ on $x = L/2$, max $\lvert v\rvert$ on $y = H/2$ | [Monitor.cpp](../../src/monitors/Monitor.cpp) |
+| Drag / lift coefficients | $C_D = F_x / (\tfrac12\rho U^2 D\,W)$, $C_L = F_y / (\tfrac12\rho U^2 D\,W)$, pressure + viscous shear on the four obstacle faces | [ObstacleForces.cpp](../../src/monitors/ObstacleForces.cpp) |
 | Strouhal number | $St = f D/U$, $f$ from the lift signal (zero crossings in the solver; FFT and zero crossings over the saturated window in the plotter) | `estimate_shedding_frequency`, [plotters/plot_square_cylinder.py](../../plotters/plot_square_cylinder.py) |
 | Recirculation length $L_r/D$ | from the rear face to the first point downstream where $u$ on the centreline becomes positive | `recirculation_length` in [plotters/plot_square_cylinder.py](../../plotters/plot_square_cylinder.py) |
 
-$W$ = `W_depth` is the out-of-plane depth used for face areas and volumes; it
+$W$ is the out-of-plane depth used for face areas and volumes; it
 cancels in every non-dimensional result.

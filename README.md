@@ -3,13 +3,15 @@
 A 2D incompressible Navier–Stokes solver written from scratch in C++17:
 finite volumes on a **staggered (MAC) grid**, **fractional-step (projection)
 method** with an explicit Adams–Bashforth 2 predictor and a Conjugate
-Gradient pressure solver. Three classic problems are set up and validated
+Gradient pressure solver. A case is one text file: any domain made of rectangles
+is meshed automatically, solved and drawn, from the command line or the browser.
+Three classic problems are set up and validated
 against their literature benchmarks.
 
 ![Lid-driven cavity at Re = 3200: stream function, vorticity and pressure](docs/figures/lid_Re3200_flow_fields.png)
 
 **Documentation: [docs/README.md](docs/README.md)** — index of every page
-(theory, boundary conditions, each scenario, input and output reference,
+(theory, boundary conditions, each scenario, case and output reference,
 code map).
 
 ---
@@ -37,51 +39,42 @@ run it, its outputs and its validation results, in that order.
 <img src="docs/figures/cylinder_breuer_Re100_vorticity.png" alt="Square cylinder: vorticity at Re = 100" width="100%">
 </p>
 
-## Any geometry in one command
-
-```bash
-bash run.sh build
-./ns view l_cavity     # draw rectangles, tune the mesh, save
-./ns run l_cavity      # mesh, solve and draw the results
-./ns study l_cavity    # same on three grids: order and uncertainty
-```
-
-See [docs/meshing.md](docs/meshing.md). The sections below describe the
-original scenario-based driver, whose results the `ns` solver reproduces.
-
 ## Quick start
 
+Needs CMake ≥ 3.15, a C++17 compiler and Python ≥ 3.11. From the repository root:
+
 ```bash
-# Build (CMake >= 3.15, C++17; OpenMP optional)
-bash run.sh build
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+./ns build             # compile the solver
 
-# Run one case in an isolated copy of input/, store it in output/
-tools/run_case.sh lid_driven_cavity 1000 --set ss_tol=1e-5 --threads 1
-
-# Plot (Python env: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)
-.venv/bin/python3 plotters/plot_results.py
+./ns new demo          # copy a case to cases/demo/case.toml
+./ns run demo          # mesh, solve and draw: runs/demo/
 ```
 
-Or select the scenario in `input/scenario.txt` and run `bash run.sh`. The
-commands that reproduce every validated result are in
-[docs/getting_started.md §7](docs/getting_started.md#7-reproducing-the-validated-results).
-Run everything from the repository root.
+```bash
+./ns view l_cavity     # draw rectangles, set boundaries, tune the mesh
+./ns study l_cavity    # solve on three grids: order and uncertainty
+```
+
+More in [docs/getting_started.md](docs/getting_started.md) and
+[docs/meshing.md](docs/meshing.md).
 
 ## Method in brief
 
 - **Grid:** staggered MAC grid — $p$ and $\theta$ at cell centres, $u$ and
-  $v$ on the cell faces — with `sinh` stretching in up to 3×3 zones
+  $v$ on the cell faces — sized from the physics and graded away from walls, or
+  with hand-tuned `sinh` zones
   ([docs/theory/mesh.md](docs/theory/mesh.md)).
 - **Time step:** predictor (AB2, central-difference convection) →
-  pressure Poisson equation (warm-started CG / Jacobi-PCG) → projection to a
+  pressure Poisson equation (warm-started, preconditioned CG) → projection to a
   divergence-free field ([docs/theory/equations.md](docs/theory/equations.md),
   [docs/theory/solver.md](docs/theory/solver.md)).
-- **Boundary conditions:** no-slip and moving walls, uniform and parabolic
-  inlets, zero-gradient outlet with Dirichlet pressure, isothermal and
-  adiabatic walls, and an immersed rectangular obstacle, all through the
-  ghost-cell image method ([docs/theory/boundary_conditions.md](docs/theory/boundary_conditions.md)).
-- **Modular extensions:** the energy equation and buoyancy, and the immersed
-  obstacle, were added without changing the momentum/pressure core.
+- **Boundary conditions:** fixed and moving walls, uniform and parabolic
+  inlets, outlets and symmetry planes, on any stretch of any side; isothermal
+  and adiabatic walls; several rectangular solids
+  ([docs/theory/boundary_conditions.md](docs/theory/boundary_conditions.md)).
+- **One core:** cases are only configuration. Energy and buoyancy join when the
+  case asks for them.
 - **Post-processing:** VTK fields for ParaView; Python plotters with exact
   discrete stream function and vorticity on the MAC grid, benchmark overlays
   and validation tables; figures as vector PDF (LaTeX-ready) and PNG
@@ -90,37 +83,29 @@ Run everything from the repository root.
 ## Repository layout
 
 ```
-.
-├── src/                    C++ solver (code map: docs/reference/code_map.md)
-│   ├── main.cpp                driver: scenario → mesh → time loop → output
-│   ├── MomentumSolver.*        predictor + velocity boundary conditions
-│   ├── PressurePoissonSystem.* pressure equation + projection
-│   ├── EnergySolver.*, Buoyancy.hpp   energy equation, Boussinesq coupling (scenario 2)
-│   ├── mesh/                   grid generation, boundary conditions, obstacle helpers
-│   ├── operators/              Laplacian, gradient, divergence, diffusion
-│   ├── solver/sparse/          CSR matrix, CG / PCG and other linear solvers
-│   ├── postprocessing/         drag, lift, Strouhal number (scenario 3)
-│   └── verification/           MMS operator tests (operator_verify)
-├── input/                  scenario.txt + one folder per scenario (docs/input_reference.md)
-├── output/                 results per scenario and case (docs/outputs.md)
-├── plotters/               Python post-processing
-├── tools/                  run_case.sh, run_pending_cases.sh, status.sh
-├── docs/                   documentation (start at docs/README.md)
-├── CMakeLists.txt
-└── run.sh                  configure + build + run helper
+├── ns                 the command
+├── cases/             one folder per case
+├── src/core/          C++ solver: time loop, operators, linear solver
+├── src/monitors/      forces, profiles, Nusselt number
+├── python/nsflow/     ns: mesher, viewer, runs, figures, grid study
+├── tests/             pytest suite
+├── runs/              your meshes and results (ignored by git)
+├── output/            stored validation results
+├── plotters/          figures and tables of output/
+└── docs/              documentation
 ```
+
+The program that computed `output/` is kept under the git tag `original-driver`;
+the tests check that the current solver reproduces it.
 
 ## Limitations and future work
 
 - Fully explicit time stepping: the time step is limited by
   $h_{\min}^2/(8\nu)$, which is restrictive for the heated cavity and for
   fine grids. Implicit diffusion would remove it.
-- The pressure Laplacian is first-order accurate on stretched grids.
-- `SYMMETRY` (slip) walls are not implemented yet, which blocks the
-  unconfined cylinder benchmark of Sohankar et al. (1998).
-- Further ideas: incremental pressure correction, a stronger pressure
-  preconditioner, command-line case selection, RANS/URANS turbulence
-  modelling ([docs/theory/solver.md §8](docs/theory/solver.md#8-possible-extension-turbulence-modelling-rans--les)).
+- Solids are rectangles aligned with the grid; curved bodies are not supported.
+- Further ideas: incremental pressure correction, a multigrid pressure
+  solver, RANS/URANS turbulence modelling ([docs/theory/solver.md §8](docs/theory/solver.md#8-possible-extension-turbulence-modelling-rans--les)).
 
 Details per scenario are in the "Known limitations" section of each scenario
 page.
