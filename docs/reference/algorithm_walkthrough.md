@@ -469,7 +469,7 @@ and convection, ignoring the pressure gradient.
 
 ### Constructor `MomentumSolver(pMesh, uMesh, vMesh, nu, scheme)`
 
-1. Reads the boundary values from `pMesh.bound_*` through `extractGhost()` / `ghostValue()`.
+1. Reads the boundary values from `pMesh.bound_*` through `wall_ghosts()` ([WallGhost.hpp](../../src/mesh/WallGhost.hpp)), node by node.
 2. Builds the member `DiffusionOperator diffOp_` with the extracted wall values:
    - `u_ghost_north_` (lid or no-slip), `u_ghost_south_` (no-slip)
    - `v_ghost_west_`, `v_ghost_east_` (no-slip)

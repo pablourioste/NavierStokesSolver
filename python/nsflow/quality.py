@@ -107,10 +107,6 @@ def report(case, x, y) -> dict:
         add("corner", "warning", f"two solids touch only at the corner ({corner[0]:g}, {corner[1]:g})",
             "separate or overlap their edges; the flow there is not well defined")
 
-    from .run import unsupported
-    for k, text in enumerate(unsupported(case)):
-        add(f"solver_{k}", "warning", f"the solver cannot run this yet: {text}")
-
     steps = case.time.max_steps
     if case.time.t_end:
         by_time = int(np.ceil(case.time.t_end / dt))

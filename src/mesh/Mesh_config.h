@@ -39,6 +39,11 @@ struct BoundaryFace {
     int neighbor_id;     // ID of the internal cell touching this boundary
     BCType type = UNDEFINED;
     double value = 0.0;  // Value associated with the condition (e.g. inlet velocity)
+    double tangential = 0.0;       // Tangential velocity (inlets; walls use value)
+    bool   free_tangential = false; // Zero normal gradient of the tangential velocity
+    // Outlet whose velocity is corrected by the pressure like any other face.
+    // The original driver leaves it false and copies the neighbour instead.
+    bool   projected = false;
     std::string boco;    // Name of the boundary-condition group (boco)
 };
 
@@ -82,6 +87,9 @@ struct GridData {
     
     // Number of cells in x and y
     int N_cells_x, M_cells_y;
+
+    // Surface temperature of each solid (index solid_id); NaN = adiabatic.
+    std::vector<double> solid_temperature;
 
     // Integer material IDs per node: redundant, but needed for VTK/ParaView
     // output, since ParaView cannot read C++ pointers.

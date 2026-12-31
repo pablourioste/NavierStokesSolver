@@ -1,4 +1,5 @@
 #pragma once
+#include "mesh/WallGhost.hpp"
 #include "mesh/Mesh_config.h"
 #include "mesh/ObstacleMask.hpp"
 #include "solver/sparse/solver_class_sparse.hpp"  // Vector
@@ -41,6 +42,10 @@ public:
                       double v_ghost_west,
                       double v_ghost_east);
 
+    // Conditions taken face by face from pMesh.bound_*.
+    DiffusionOperator(const GridData& pMesh, const GridData& uMesh,
+                      const GridData& vMesh, double nu);
+
     // ν∇²u at every U node. Only interior nodes (k=2..N) are computed.
     // Boundary nodes (k=1, k=N+1) are set to 0.0 in the result vector.
     void applyU(const Vector& u, Vector& result) const;
@@ -59,8 +64,8 @@ private:
     const GridData& uMesh_;
     const GridData& vMesh_;
     double nu_;
-    double u_ghost_north_, u_ghost_south_;
-    double v_ghost_west_,  v_ghost_east_;
+    std::vector<WallGhost> u_ghost_north_, u_ghost_south_;   // by u-node k
+    std::vector<WallGhost> v_ghost_west_,  v_ghost_east_;    // by v-node l
 
     inline int uIdx(int k, int j) const {
         return (j - 1) * uMesh_.N_cells_x + (k - 1);

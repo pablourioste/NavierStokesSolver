@@ -18,31 +18,6 @@ from .case import ROOT, CaseError
 SOLVER = ROOT / "build" / "nssolve"
 
 
-def unsupported(case) -> list[str]:
-    """What the solver cannot represent yet. It would silently get it wrong."""
-    out = []
-    p = case.physics
-    for b in case.boundaries:
-        if b.type == "symmetry":
-            out.append(f"boundary '{b.name}': symmetry")
-        if b.type in ("inlet", "outlet") and b.side in ("south", "north"):
-            out.append(f"boundary '{b.name}': inlets and outlets only work on the west and east sides")
-        if b.type == "inlet" and b.velocity[geometry.axis_of(b.side)] != 0:
-            out.append(f"inlet '{b.name}': velocity not perpendicular to the side")
-        if p.energy and b.type in ("inlet", "outlet"):
-            out.append(f"boundary '{b.name}': openings together with the energy equation")
-    for side in ("west", "east", "south", "north"):
-        here = [b for b in case.boundaries if b.side == side]
-        t = geometry.axis_of(side)
-        if len({b.velocity[t] if b.type == "wall" else 0.0 for b in here}) > 1:
-            out.append(f"side {side}: wall velocity that changes along the side")
-        if p.energy and len({b.temperature for b in here}) > 1:
-            out.append(f"side {side}: temperature that changes along the side")
-    if p.energy and case.solids:
-        out.append("solids together with the energy equation")
-    return out
-
-
 def config(case, mesh) -> dict:
     """Contents of run.json."""
     p, t = case.physics, case.time
@@ -56,10 +31,16 @@ def config(case, mesh) -> dict:
         steps.append(math.ceil(t.t_end / dt * (1 - 1e-12)))
     if not steps:
         raise CaseError("[time]: give 't_end' or 'max_steps'")
+    # Fluid starts, and has no buoyancy, at the temperature it enters with.
+    inlet = next((b.temperature for b in case.boundaries if b.type == "inlet"), None)
     return {
         "format": "nsflow-run", "version": 1,
         "nu": p.nu, "density": p.density, "velocity": p.velocity, "length": p.length,
         "energy": p.energy, "Re": p.Re, "Ra": p.Ra, "Pr": p.Pr,
+        "alpha": p.alpha, "buoyancy": p.buoyancy,
+        "initial_temperature": 0.5 if inlet is None else inlet,
+        "reference_temperature": inlet or 0.0,
+        "original_scheme": False,       # True only to reproduce the original code
         "dt": dt, "max_steps": min(steps), "steady_tol": t.steady_tol,
         "pressure_solver": "mic", "pressure_iteration_cap": 0,
         "monitors": case.monitors}
@@ -91,8 +72,6 @@ def load_mesh(case, folder: Path) -> dict:
 def solve(case, folder: Path, force=False) -> dict:
     """Run the solver. Finished results replace old ones only when complete."""
     mesh = load_mesh(case, folder)
-    if bad := unsupported(case):
-        raise CaseError([f"not supported by the solver yet: {b}" for b in bad])
     results, partial = folder / "results", folder / "results.partial"
     if results.exists() and not force:
         raise CaseError(f"{results} already has results; add --force to replace them")
@@ -119,8 +98,6 @@ def solve(case, folder: Path, force=False) -> dict:
 def estimate(case, folder: Path) -> dict:
     """Time a short run and extrapolate to the whole one."""
     mesh = load_mesh(case, folder)
-    if bad := unsupported(case):
-        raise CaseError([f"not supported by the solver yet: {b}" for b in bad])
     settings = config(case, mesh)
     total = settings["max_steps"]
     with tempfile.TemporaryDirectory() as tmp:

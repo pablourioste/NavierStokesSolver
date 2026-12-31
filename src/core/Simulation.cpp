@@ -28,7 +28,11 @@ Simulation::Simulation(const CaseSetup& setup, std::string out_dir)
     s_.u.assign(c_.uMesh.num_active_nodes, 0.0);
     s_.v.assign(c_.vMesh.num_active_nodes, 0.0);
     s_.p.assign(c_.pMesh.num_active_nodes, 0.0);
-    s_.T.assign(c_.pMesh.num_active_nodes, 0.5);
+    s_.T.assign(c_.pMesh.num_active_nodes, c_.T_initial);
+    for (int k = 0; k < c_.pMesh.num_active_nodes; ++k) {
+        const double T = c_.pMesh.solid_temperature[c_.pMesh.cells[k].solid_id];
+        if (!std::isnan(T)) s_.T[k] = T;
+    }
     monitors_ = make_monitors(c_, out_dir_ + "/data");
 }
 
@@ -57,18 +61,20 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
     const auto start = Clock::now();
     auto last_print = start;
     double first_half = 0.0;
-    Vector u_old, v_old;
+    Vector u_old, v_old, T_old;
 
     for (long step = 0; step < c_.max_steps; ++step) {
         const bool check = step % 100 == 0 || step + 1 == c_.max_steps;
-        if (check) { u_old = s_.u; v_old = s_.v; }
+        if (check) { u_old = s_.u; v_old = s_.v; T_old = s_.T; }
 
         momentum.advance(s_.u, s_.v, c_.dt);
         // u* on solid faces must be reset before the pressure solve: it would
         // enter the divergence as a flux the projection cannot remove.
+        // The same holds for the buoyancy added next to a solid.
+        if (c_.energy && c_.buoyancy != 0.0)
+            addBuoyancy(s_.T, s_.v, c_.dt, c_.buoyancy, 1.0, c_.pMesh, c_.vMesh,
+                        c_.T_reference);
         momentum.applyBoundaryConditions(s_.u, s_.v);
-        if (c_.energy)
-            addBuoyancy(s_.T, s_.v, c_.dt, c_.Ra, c_.Pr, c_.pMesh, c_.vMesh);
 
         poisson.setVelocityFields(s_.u, s_.v);
         Vector b = poisson.computeRHS(c_.dt, c_.rho);
@@ -76,7 +82,7 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
         s_.p = mic ? mic->solve(b, s_.p)
              : use_pcg ? pcg.solve(A, b, s_.p) : cg.solve(A, b, s_.p);
         poisson.projectVelocity(s_.p, c_.dt, c_.rho, s_.u, s_.v);
-        momentum.applyBoundaryConditions(s_.u, s_.v);
+        momentum.applyBoundaryConditions(s_.u, s_.v, true);
 
         if (c_.energy) energy.advance(s_.T, s_.u, s_.v, c_.dt);
 
@@ -85,19 +91,20 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
         if (steps_ == c_.max_steps / 2) first_half = since(start);
 
         if (check) {
-            double du = 0.0, dv = 0.0;
+            double change = 0.0;
             bool finite = true;
-            for (std::size_t i = 0; i < s_.u.size(); ++i) {
-                const double d = std::abs(s_.u[i] - u_old[i]);
-                finite = finite && std::isfinite(d);   // std::max would drop a NaN
-                du = std::max(du, d);
-            }
-            for (std::size_t i = 0; i < s_.v.size(); ++i) {
-                const double d = std::abs(s_.v[i] - v_old[i]);
-                finite = finite && std::isfinite(d);
-                dv = std::max(dv, d);
-            }
-            residual_ = std::max(du, dv) / c_.dt;
+            auto compare = [&](const Vector& now, const Vector& old) {
+                for (std::size_t i = 0; i < now.size(); ++i) {
+                    const double d = std::abs(now[i] - old[i]);
+                    finite = finite && std::isfinite(d);   // std::max would drop a NaN
+                    change = std::max(change, d);
+                }
+            };
+            compare(s_.u, u_old);
+            compare(s_.v, v_old);
+            // The flow can be steady long before the temperature is.
+            if (c_.energy) compare(s_.T, T_old);
+            residual_ = change / c_.dt;
             if (!finite) { status = Status::Diverged; break; }
             if (step > 0 && residual_ < c_.steady_tol) { status = Status::Steady; break; }
         }
@@ -120,17 +127,17 @@ Simulation::Status Simulation::run(const std::atomic<bool>& stop) {
 }
 
 double Simulation::max_divergence() const {
-    // The zero-gradient outlet is re-imposed after the projection, so the cells
-    // that touch it do not conserve mass exactly; they are left out here and
-    // covered by mass_imbalance().
+    // Outlets of the original driver ("original_scheme") are re-imposed after the
+    // projection, so the cells that touch them are left out.
     const GridData& g = c_.pMesh;
     const Vector div = DivergenceOperator(g, c_.uMesh, c_.vMesh).apply(s_.u, s_.v);
     double m = 0.0;
     for (int k = 0; k < g.num_active_nodes; ++k) {
         if (g.cells[k].is_solid) continue;
         const int i = g.id_to_i[k], j = g.id_to_j[k];
-        if ((i == 1 && g.bound_west[j - 1].type == OUTLET) ||
-            (i == g.N_cells_x && g.bound_east[j - 1].type == OUTLET)) continue;
+        auto copied = [](const BoundaryFace& f) { return f.type == OUTLET && !f.projected; };
+        if ((i == 1 && copied(g.bound_west[j - 1])) ||
+            (i == g.N_cells_x && copied(g.bound_east[j - 1]))) continue;
         m = std::max(m, std::abs(div[k]));
     }
     return m * c_.L / c_.U;
@@ -138,11 +145,16 @@ double Simulation::max_divergence() const {
 
 double Simulation::mass_imbalance() const {
     const GridData& g = c_.pMesh;
-    const int N = g.N_cells_x, nu = c_.uMesh.N_cells_x;
+    const int N = g.N_cells_x, M = g.M_cells_y, nu = c_.uMesh.N_cells_x;
     double in = 0.0, out = 0.0;
-    for (int j = 1; j <= g.M_cells_y; ++j) {
-        const double w = s_.u[(j - 1) * nu] * g.Sw[1][j], e = s_.u[(j - 1) * nu + N] * g.Se[N][j];
-        for (double q : { w, -e }) (q > 0 ? in : out) += std::abs(q);
+    auto add = [&](double inward) { (inward > 0 ? in : out) += std::abs(inward); };
+    for (int j = 1; j <= M; ++j) {
+        add( s_.u[(j - 1) * nu]     * g.Sw[1][j]);
+        add(-s_.u[(j - 1) * nu + N] * g.Se[N][j]);
+    }
+    for (int i = 1; i <= N; ++i) {
+        add( s_.v[i - 1]         * g.Ss[i][1]);
+        add(-s_.v[M * N + i - 1] * g.Sn[i][M]);
     }
     return in > 0.0 ? std::abs(out - in) / in : 0.0;
 }

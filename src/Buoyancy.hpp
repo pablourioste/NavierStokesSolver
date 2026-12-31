@@ -20,10 +20,14 @@
 //
 // Only interior V-nodes (l = 2..M) are updated; wall V-nodes (no penetration)
 // are left untouched.
+//
+// theta_ref only shifts the pressure in a closed box. With an open side it must
+// be the temperature of the incoming fluid, whose pressure the outlet sets to 0.
 // =============================================================================
 inline void addBuoyancy(const Vector& T, Vector& v, double dt,
                         double Ra, double Pr,
-                        const GridData& pMesh, const GridData& vMesh)
+                        const GridData& pMesh, const GridData& vMesh,
+                        double theta_ref = 0.0)
 {
     const int N = pMesh.N_cells_x;
     const int M = pMesh.M_cells_y;
@@ -35,6 +39,6 @@ inline void addBuoyancy(const Vector& T, Vector& v, double dt,
     for (int l = 2; l <= M; ++l)
         for (int i = 1; i <= N; ++i) {
             const double theta_v = 0.5 * (T[pIdx(i, l - 1)] + T[pIdx(i, l)]);
-            v[vIdx(i, l)] += coeff * theta_v;
+            v[vIdx(i, l)] += coeff * (theta_v - theta_ref);
         }
 }

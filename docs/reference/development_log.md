@@ -32,7 +32,7 @@ are invalid.**
 
 | Bug | Symptom | Fix | Where |
 |---|---|---|---|
-| Tangential ghost at an inlet used the inflow speed | wrong shear next to the inlet | `ghostValue(INLET)` returns 0 | [MomentumSolver.cpp:35](../../src/MomentumSolver.cpp#L35) |
+| Tangential ghost at an inlet used the inflow speed | wrong shear next to the inlet | the inlet ghost uses the tangential velocity, 0 by default | [WallGhost.hpp](../../src/mesh/WallGhost.hpp) |
 | Viscous force components swapped | non-zero mean lift on a symmetric body ($C_L = 9.3$ at step 1), drag missing its friction part | $\mu\,\partial u/\partial y$ on top/bottom faces → drag; $\mu\,\partial v/\partial x$ on front/rear faces → lift | [ObstacleForces.cpp](../../src/postprocessing/ObstacleForces.cpp) |
 | Obstacle-surface velocities entered the pressure equation | $\lvert\nabla\cdot\mathbf{u}\rvert \approx U/D$ in the cells next to the body | BCs re-applied right after `advance()`, before the PPE; `advance()` skips surface and solid nodes | [main.cpp:372](../../src/main.cpp#L372), [MomentumSolver.cpp:359](../../src/MomentumSolver.cpp#L359) |
 | Inverted obstacle wall distances | image distance $D + h$ instead of $h$ → nearly free-slip cylinder; friction drag decreasing (even negative) under refinement; spurious leading-edge separation at $Re = 40$ | a solid neighbour to the west means the wall is the obstacle's **east** face (`obstacle_xmax`), etc. | `DiffusionOperator`, `MomentumSolver::uRHS/vRHS` |

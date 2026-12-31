@@ -304,9 +304,9 @@ File: [src/EnergySolver.cpp](../../src/EnergySolver.cpp). Solves
 
 ### 6.1 Construction: reading the temperature BCs
 
-In the constructor ([EnergySolver.cpp:17-34](../../src/EnergySolver.cpp#L17-L34)),
-`extractWallT` reads the type and value of each wall from `pMesh.bound_*_T`
-(`bc_west_`, `Tw_west_`, …). By default, an empty list → adiabatic.
+`tRHS` ([EnergySolver.cpp:31](../../src/EnergySolver.cpp#L31)) reads the type and
+value of each boundary face from `pMesh.bound_*_T`, so they can change along a
+side. An empty list means adiabatic.
 
 ### 6.2 The convective term (conservative finite volumes)
 

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nsflow import mesh, run
-from nsflow.case import load_case, parse_case
+from nsflow.case import load_case
 
 BASELINE = Path(__file__).parent / "regression" / "baseline"
 needs_solver = pytest.mark.skipif(not run.SOLVER.exists(), reason="build nssolve first")
@@ -44,8 +44,9 @@ def test_same_results_as_original(path, tmp_path):
     m["x_faces"], m["y_faces"] = ref["x_faces"].tolist(), ref["y_faces"].tolist()
     case.time.dt, case.time.max_steps, case.time.t_end = float(ref["dt"]), int(ref["steps"]), None
     case.time.steady_tol = 0.0
-    # Use the pressure solver and iteration cap of the original code.
-    launch(tmp_path, m, {**run.config(case, m), "pressure_solver": "pcg" if case.solids else "cg"})
+    # Use the pressure solver, iteration cap and outlet of the original code.
+    launch(tmp_path, m, {**run.config(case, m), "original_scheme": True,
+                          "pressure_solver": "pcg" if case.solids else "cg"})
     for name in ("pressure", "u_velocity", "v_velocity", "temperature"):
         if name in ref:
             f = field(tmp_path / "out" / "fields" / f"{name}.vtk")
@@ -83,14 +84,3 @@ def test_default_pressure_solver_agrees_with_cg(tmp_path):
                                       "pressure_solver": solver, "pressure_iteration_cap": 20000})
         fields[solver] = field(tmp_path / solver / "out" / "fields" / "u_velocity.vtk")
     assert np.abs(fields["mic"] - fields["pcg"]).max() < 1e-5
-
-
-def test_unsupported_physics_is_refused():
-    from test_mesh import data
-    d = data(inlet=True)
-    d["boundary"][2]["type"] = "symmetry"
-    case = parse_case(d, Path("t.toml"))
-    assert any("symmetry" in s for s in run.unsupported(case))
-    d = data([((.4, .4), (.6, .6))])
-    d["physics"] = {"equations": ["momentum", "energy"], "Ra": 1e3}
-    assert run.unsupported(parse_case(d, Path("t.toml")))

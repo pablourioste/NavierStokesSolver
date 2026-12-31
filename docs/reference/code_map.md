@@ -46,9 +46,9 @@ Stencils and the verification suites:
 
 | File | Role | Main contents | LDC | DHC | CYL |
 |---|---|---|:-:|:-:|:-:|
-| [MomentumSolver.hpp](../../src/MomentumSolver.hpp) / [.cpp](../../src/MomentumSolver.cpp) | predictor $u^*$, $v^*$ (AB2, CDS or upwind convection) and velocity boundary conditions | `ghostValue` (L35), constructor (L58), `applyBoundaryConditions` (L84), `uRHS` (L156), `vRHS` (L257), `advance` (L359); enum `ConvectionScheme` | ✓ | ✓ | ✓ |
+| [MomentumSolver.hpp](../../src/MomentumSolver.hpp) / [.cpp](../../src/MomentumSolver.cpp) | predictor $u^*$, $v^*$ (AB2, CDS or upwind convection) and velocity boundary conditions | constructor (L28), `applyBoundaryConditions` (L59), `uRHS` (L114), `vRHS` (L215), `advance` (L317); enum `ConvectionScheme` | ✓ | ✓ | ✓ |
 | [PressurePoissonSystem.hpp](../../src/PressurePoissonSystem.hpp) / [.cpp](../../src/PressurePoissonSystem.cpp) | pressure equation and projection | `assembleMatrix` (L105), `pinReferencePressure` (L119), `computeRHS` (L147), `projectVelocity` (L190); index helpers `pIdx`/`uIdx`/`vIdx` | ✓ | ✓ | ✓ |
-| [EnergySolver.hpp](../../src/EnergySolver.hpp) / [.cpp](../../src/EnergySolver.cpp) | temperature transport on the P grid (AB2, upwind FV convection, image-ghost diffusion) | `extractWallT`, `tRHS` (L48), `advance` (L118) | | ✓ | |
+| [EnergySolver.hpp](../../src/EnergySolver.hpp) / [.cpp](../../src/EnergySolver.cpp) | temperature transport on the P grid (AB2, upwind FV convection, image-ghost diffusion) | `tRHS` (L31), `advance` (L104) | | ✓ | |
 | [Buoyancy.hpp](../../src/Buoyancy.hpp) | Boussinesq coupling: adds `dt·Ra·Pr·θ` to interior $v^*$ | `addBuoyancy` | | ✓ | |
 
 ### Linear algebra — `src/solver/`

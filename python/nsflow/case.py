@@ -62,6 +62,16 @@ class Physics:
     def energy(self) -> bool:
         return "energy" in self.equations
 
+    @property
+    def alpha(self) -> float:
+        """Thermal diffusivity."""
+        return self.nu / self.Pr
+
+    @property
+    def buoyancy(self) -> float:
+        """Vertical acceleration per unit temperature; Ra is based on a unit difference."""
+        return (self.Ra or 0.0) * self.nu * self.alpha / self.length ** 3
+
 
 @dataclass
 class AxisZones:
@@ -260,10 +270,10 @@ def _physics(table, problems) -> Physics:
                 1.0, r.num("density", 1.0, positive=True), r.num("Re", positive=True),
                 r.num("Ra", positive=True), r.num("Pr", 0.71, positive=True))
     if p.energy:
-        # Ra-Pr (de Vahl Davis) scaling: thermal diffusivity 1, viscosity Pr.
-        if p.Ra is None or p.Re is not None:
-            r.bad("the energy equation needs 'Ra' (and no 'Re')")
-        p.nu = p.Pr
+        # Without Re, the Ra-Pr (de Vahl Davis) scaling: diffusivity 1, viscosity Pr.
+        if p.Ra is None and p.Re is None:
+            r.bad("the energy equation needs 'Ra' (natural convection), 'Re' (forced) or both (mixed)")
+        p.nu = p.velocity * p.length / p.Re if p.Re else p.Pr
     else:
         if p.Re is None or p.Ra is not None:
             r.bad("needs 'Re' (and no 'Ra') when only momentum is solved")
@@ -360,6 +370,12 @@ def parse_case(data: dict, path: Path) -> Case:
             problems.append(f"[output]: unknown monitor '{m}'")
         elif kind == "forces" and target not in names:
             problems.append(f"[output]: monitor '{m}' does not name a solid")
+    if physics.energy:
+        for b in boundaries:
+            if b.type == "inlet" and b.temperature is None:
+                problems.append(f"inlet '{b.name}': the energy equation needs its 'temperature'")
+            if b.type in ("outlet", "symmetry") and b.temperature is not None:
+                problems.append(f"boundary '{b.name}': '{b.type}' takes no temperature")
     problems += geometry.check(case)
     if problems:
         raise CaseError(problems)

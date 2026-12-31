@@ -92,10 +92,10 @@ $u^* = u^n + \Delta t\,[\nu\nabla^2 u - (u\cdot\nabla)u]$ (and the `v`
 analogue).
 
 - **Construction** ([MomentumSolver.cpp:58](../../src/MomentumSolver.cpp#L58)):
-  reads the wall boundary data once and derives the four ghost values used by
+  reads the wall boundary data once and derives the ghosts used by
   every wall-adjacent stencil for the rest of the run
-  (`u_ghost_north/south`, `v_ghost_west/east`) via `ghostValue`/`extractGhost`
-  ([MomentumSolver.cpp:26-53](../../src/MomentumSolver.cpp#L26-L53)). A
+  (`u_ghost_north/south`, `v_ghost_west/east`), node by node, via
+  [`wall_ghosts`](../../src/mesh/WallGhost.hpp). A
   `DiffusionOperator` is constructed with these same ghosts and owned as a
   member, so the diffusive part of the stencil is never duplicated.
 - **Diffusion:** delegated entirely to `DiffusionOperator` (§1) — 2nd-order

@@ -10,8 +10,19 @@ DiffusionOperator::DiffusionOperator(const GridData& pMesh,
                                      double v_ghost_east)
     : pMesh_(pMesh), uMesh_(uMesh), vMesh_(vMesh),
       nu_(nu),
-      u_ghost_north_(u_ghost_north), u_ghost_south_(u_ghost_south),
-      v_ghost_west_(v_ghost_west),   v_ghost_east_(v_ghost_east)
+      u_ghost_north_(pMesh.N_cells_x + 2, {u_ghost_north, false}),
+      u_ghost_south_(pMesh.N_cells_x + 2, {u_ghost_south, false}),
+      v_ghost_west_(pMesh.M_cells_y + 2, {v_ghost_west, false}),
+      v_ghost_east_(pMesh.M_cells_y + 2, {v_ghost_east, false})
+{}
+
+DiffusionOperator::DiffusionOperator(const GridData& pMesh, const GridData& uMesh,
+                                     const GridData& vMesh, double nu)
+    : pMesh_(pMesh), uMesh_(uMesh), vMesh_(vMesh), nu_(nu),
+      u_ghost_north_(wall_ghosts(pMesh.bound_north, pMesh.xvc, pMesh.N_cells_x)),
+      u_ghost_south_(wall_ghosts(pMesh.bound_south, pMesh.xvc, pMesh.N_cells_x)),
+      v_ghost_west_(wall_ghosts(pMesh.bound_west, pMesh.yvc, pMesh.M_cells_y)),
+      v_ghost_east_(wall_ghosts(pMesh.bound_east, pMesh.yvc, pMesh.M_cells_y))
 {}
 
 // ---------------------------------------------------------------------------
@@ -69,7 +80,7 @@ double DiffusionOperator::diffuseU(const Vector& u, int k, int j) const
         dy_s = 2.0 * (y_P - pMesh_.yvc[j - 1]);   // wall = south face of row j
     } else {
         // South wall: image method → ghost = 2·u_wall − u_P
-        u_S  = 2.0 * u_ghost_south_ - u_P0;
+        u_S  = u_ghost_south_[k].ghost(u_P0);
         dy_s = 2.0 * (y_P - uMesh_.yvc[0]);
     }
 
@@ -82,7 +93,7 @@ double DiffusionOperator::diffuseU(const Vector& u, int k, int j) const
         dy_n = 2.0 * (pMesh_.yvc[j] - y_P);       // wall = north face of row j
     } else {
         // North wall: image method → ghost = 2·u_wall − u_P
-        u_N  = 2.0 * u_ghost_north_ - u_P0;
+        u_N  = u_ghost_north_[k].ghost(u_P0);
         dy_n = 2.0 * (uMesh_.yvc[M] - y_P);
     }
 
@@ -144,7 +155,7 @@ double DiffusionOperator::diffuseV(const Vector& v, int i, int l) const
         dx_w = 2.0 * (x_P - pMesh_.xvc[i - 1]);   // wall = west face of column i
     } else {
         // West wall: image method → ghost = 2·v_wall − v_P
-        v_W  = 2.0 * v_ghost_west_ - v_P0;
+        v_W  = v_ghost_west_[l].ghost(v_P0);
         dx_w = 2.0 * (x_P - vMesh_.xvc[0]);
     }
 
@@ -157,7 +168,7 @@ double DiffusionOperator::diffuseV(const Vector& v, int i, int l) const
         dx_e = 2.0 * (pMesh_.xvc[i] - x_P);       // wall = east face of column i
     } else {
         // East wall: image method → ghost = 2·v_wall − v_P
-        v_E  = 2.0 * v_ghost_east_ - v_P0;
+        v_E  = v_ghost_east_[l].ghost(v_P0);
         dx_e = 2.0 * (vMesh_.xvc[N] - x_P);
     }
 

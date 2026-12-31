@@ -233,3 +233,14 @@ done with a `sinh`-based mapping in
   `output/<scenario>/Ra_<value>/fields/`: `pressure.vtk`, `u_velocity.vtk`,
   `v_velocity.vtk`, and (DHC only) `temperature.vtk`. The meshes go to
   `output/<scenario>/mesh/`.
+
+## Position of the velocity nodes
+
+Velocities live on the faces of the pressure cells. The original meshes store
+each node at the centre of its own control volume instead. That puts the
+normal-velocity node of a wall a quarter of a cell inside the fluid, and shifts
+interior nodes slightly where the cell size changes, which alters the
+diffusion and convection distances. `nssolve` places the nodes on the faces;
+`mesh_gen` keeps the original positions. Measured effect: mean Nusselt number of
+the heated cavity ($Ra = 10^4$, $40^2$) 2.2925 to 2.2926; Breuer cylinder at
+$Re = 40$, $C_D$ 1.7155 to 1.7158 and $L_r/D$ 2.1434 to 2.1449.

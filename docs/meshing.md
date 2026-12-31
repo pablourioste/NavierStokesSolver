@@ -32,13 +32,12 @@ replace earlier results without `--force`, and old results stay in place until
 the new run completes. Ctrl+C stops the run and still writes what it has.
 
 The run ends at `t_end` or `max_steps`, or earlier once the change rate
-$\max|\Delta u|/\Delta t$ falls below `steady_tol`. `[output] monitors` accepts
+$\max|\Delta u|/\Delta t$ (of the velocity, and of the temperature if solved) falls below `steady_tol`. `[output] monitors` accepts
 `forces:<solid>`, `strouhal`, `centerlines` and `nusselt`.
 
-The solver does not support these yet, and `ns solve` says so instead of
-running: symmetry sides, inlets or outlets on the south and north sides, wall
-speed or temperature that changes along one side, and the energy equation
-together with solids or openings.
+`nusselt` gives the average $Nu = q\,L/(k\,\Delta T)$, with $\Delta T = 1$, for
+every fixed-temperature wall (`Nu_<boundary>`) and solid (`Nu_solid_<solid>`),
+positive when heat enters the fluid.
 
 ## Drawing the geometry
 
@@ -64,10 +63,32 @@ Every part of a side that touches fluid needs exactly one `[[boundary]]`:
 | `type` | `wall`, `inlet`, `outlet` or `symmetry` |
 | `velocity` | inlet velocity, or tangential velocity of a moving wall |
 | `profile` | `uniform`, or `parabolic` over the open part with `velocity` as its peak |
-| `temperature` | fixed temperature; leave it out for an adiabatic wall |
+| `temperature` | fixed temperature of a wall, or of the fluid at an inlet; leave it out for an adiabatic wall |
 
-`[physics]` takes `Re`, `length` and `velocity`, or `Ra` and `Pr` when
-`equations = ["momentum", "energy"]`.
+All types work on all four sides, and each side can be split into several
+entries. What each one imposes:
+
+| Type | Normal velocity | Tangential velocity | Pressure | Temperature |
+|---|---|---|---|---|
+| `wall` | 0 | `velocity` | zero gradient | `temperature` or adiabatic |
+| `inlet` | `velocity` | `velocity` | zero gradient | `temperature` (required with energy) |
+| `outlet` | set by the pressure, so mass is conserved | zero gradient | 0 | zero gradient |
+| `symmetry` | 0 | zero gradient | zero gradient | adiabatic |
+
+A `[[solid]]` also takes `temperature`; without it, its surface is adiabatic.
+Heat is not solved inside solids.
+
+`[physics]` takes `Re`, `length` and `velocity`. With
+`equations = ["momentum", "energy"]` it also takes `Pr` (0.71 by default) and:
+
+| Given | Problem | Scaling |
+|---|---|---|
+| `Ra` | natural convection | diffusivity 1, viscosity `Pr`; velocities in units of $\alpha/L$ when $L = 1$ |
+| `Re` | forced convection, no buoyancy | viscosity `velocity * length / Re`, diffusivity viscosity / `Pr` |
+| `Re` and `Ra` | mixed convection | as forced, with buoyancy $Ra\,\nu\alpha/L^3$ per unit temperature |
+
+`Ra` is based on a temperature difference of 1, and gravity points to the south
+side. With an inlet, buoyancy is measured from the temperature of the first inlet.
 
 ## Mesh settings
 

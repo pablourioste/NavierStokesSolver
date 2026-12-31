@@ -28,7 +28,11 @@
 //   WALL_ISOTHERMAL -> Dirichlet (theta = value), ghost = 2*theta_wall - theta_P
 //   WALL_ADIABATIC  -> zero flux (d theta/dn = 0), ghost = theta_P
 //
-// All P cells are interior unknowns (walls are ghosts), so there are no
+//   INLET           -> theta = value on the face, carried in by the flow
+//   OUTLET          -> zero gradient, carried out by the flow
+// Solids use pMesh.solid_temperature (NaN = adiabatic surface).
+//
+// All fluid P cells are interior unknowns (walls are ghosts), so there are no
 // boundary nodes to set inside the theta vector.
 // =============================================================================
 class EnergySolver {
@@ -52,10 +56,6 @@ private:
     double alpha_;
     ConvectionScheme scheme_;
 
-    // Per-wall temperature BC (uniform along each side, like MomentumSolver ghosts).
-    BCType  bc_west_,  bc_east_,  bc_north_,  bc_south_;
-    double  Tw_west_,  Tw_east_,  Tw_north_,  Tw_south_;
-
     // AB2 state
     Vector rhs_old_;
     bool   first_step_ = true;
@@ -68,7 +68,4 @@ private:
     // RHS at interior P cell (i,j): alpha*lap(theta) - (u.grad)theta
     double tRHS(const Vector& T, const Vector& u, const Vector& v, int i, int j) const;
 
-    // Extract (type,value) of a side's temperature BC from a bound_*_T list.
-    static void extractWallT(const std::vector<BoundaryFace>& bound,
-                             BCType& type, double& value);
 };

@@ -29,10 +29,8 @@ enum class ConvectionScheme { CDS, UPWIND };
 // Ghost values (not in vectors)   : u at top/bottom walls, v at left/right walls
 //
 // BCs are read from pMesh.bound_* (populated by MeshConfig::define_boundaries).
-//   WALL        → ghost/boundary value = 0
-//   WALL_FIXED  → ghost/boundary value = BoundaryFace::value
-//   INLET       → boundary value = BoundaryFace::value
-//   OUTLET      → boundary value = 0 (zero-gradient approx.)
+//   normal component     : applyBoundaryConditions()
+//   tangential component : ghosts per node, see mesh/WallGhost.hpp
 // =============================================================================
 class MomentumSolver {
 public:
@@ -47,7 +45,7 @@ public:
 
     // Apply boundary conditions to u and v vectors from pMesh.bound_* bocos.
     // Must be called at least once before advance(). Re-call after projection.
-    void applyBoundaryConditions(Vector& u, Vector& v) const;
+    void applyBoundaryConditions(Vector& u, Vector& v, bool after_projection = false) const;
 
     // Advance one time step using Adams-Bashforth 2 (AB2):
     //   u* = u^n + dt * [ (3/2) R(u^n)  −  (1/2) R(u^{n-1}) ]
@@ -64,10 +62,10 @@ private:
 
     // Ghost cell values derived from pMesh_.bound_* at construction time.
     // Used inside uRHS/vRHS stencils for wall-adjacent interior nodes.
-    double u_ghost_north_;  // u above j=M row  (north wall)
-    double u_ghost_south_;  // u below j=1 row  (south wall)
-    double v_ghost_west_;   // v left  of i=1 col (west wall)
-    double v_ghost_east_;   // v right of i=N col (east wall)
+    std::vector<WallGhost> u_ghost_north_;  // u above j=M row  (north wall)
+    std::vector<WallGhost> u_ghost_south_;  // u below j=1 row  (south wall)
+    std::vector<WallGhost> v_ghost_west_;   // v left  of i=1 col (west wall)
+    std::vector<WallGhost> v_ghost_east_;   // v right of i=N col (east wall)
 
     // Diffusion operator: delegates ν∇²u and ν∇²v to DiffusionOperator.
     // Declared after ghost doubles so member init order is correct.
@@ -78,11 +76,6 @@ private:
     Vector rhs_u_old_;
     Vector rhs_v_old_;
     bool   first_step_ = true;
-
-    // Extract the ghost/boundary value implied by a BCType + stored face value.
-    static double ghostValue(BCType type, double faceVal);
-    // Extracts the ghost value from a boundary face list (returns 0 if empty).
-    static double extractGhost(const std::vector<BoundaryFace>& bound);
 
     // Index helpers (consistent with PressurePoissonSystem)
     inline int uIdx(int k, int j) const { return (j-1)*uMesh_.N_cells_x + (k-1); }

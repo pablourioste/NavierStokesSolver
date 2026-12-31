@@ -19,38 +19,8 @@
 //    North y = uMesh.yvc[M]  = vMesh.yvc[M+1]= pMesh.yvc[M]
 //
 //  Ghost values for wall-adjacent stencils are derived from pMesh.bound_*
-//  at construction time via ghostValue(BCType, faceVal).
+//  at construction time, node by node (see mesh/WallGhost.hpp).
 // =============================================================================
-
-// ---------------------------------------------------------------------------
-// ghostValue — maps a BCType + stored face value to a velocity ghost value
-//
-// NOTE: this function is only ever used to build the TANGENTIAL ghost for
-// the stencil's cross-direction (e.g. pMesh.bound_west feeds v_ghost_west_,
-// a V-node ghost, even though WEST is a U-normal face). faceVal for an INLET
-// face stores the prescribed NORMAL inflow speed (e.g. U_inf), which is NOT
-// the correct tangential ghost — a uniform inflow profile has zero shear, so
-// the tangential ghost at an inlet must be 0.0, not faceVal.
-// ---------------------------------------------------------------------------
-double MomentumSolver::ghostValue(BCType type, double faceVal)
-{
-    switch (type) {
-        case WALL_FIXED_VALUE: return faceVal;
-        case INLET:
-        case WALL_ADIABATIC:
-        case OUTLET:
-        default:         return 0.0;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// extractGhost — returns the ghost value from the first face of a boundary
-//               list, or 0.0 if the list is empty (uniform wall assumed).
-// ---------------------------------------------------------------------------
-double MomentumSolver::extractGhost(const std::vector<BoundaryFace>& bound)
-{
-    return bound.empty() ? 0.0 : ghostValue(bound[0].type, bound[0].value);
-}
 
 // ---------------------------------------------------------------------------
 // Constructor — derives ghost values from pMesh.bound_* bocos
@@ -62,15 +32,11 @@ MomentumSolver::MomentumSolver(const GridData& pMesh,
                                 ConvectionScheme scheme)
     : pMesh_(pMesh), uMesh_(uMesh), vMesh_(vMesh),
       nu_(nu), scheme_(scheme),
-      u_ghost_north_(extractGhost(pMesh.bound_north)),
-      u_ghost_south_(extractGhost(pMesh.bound_south)),
-      v_ghost_west_ (extractGhost(pMesh.bound_west)),
-      v_ghost_east_ (extractGhost(pMesh.bound_east)),
-      diffOp_(pMesh, uMesh, vMesh, nu,
-              extractGhost(pMesh.bound_north),
-              extractGhost(pMesh.bound_south),
-              extractGhost(pMesh.bound_west),
-              extractGhost(pMesh.bound_east))
+      u_ghost_north_(wall_ghosts(pMesh.bound_north, pMesh.xvc, pMesh.N_cells_x)),
+      u_ghost_south_(wall_ghosts(pMesh.bound_south, pMesh.xvc, pMesh.N_cells_x)),
+      v_ghost_west_ (wall_ghosts(pMesh.bound_west,  pMesh.yvc, pMesh.M_cells_y)),
+      v_ghost_east_ (wall_ghosts(pMesh.bound_east,  pMesh.yvc, pMesh.M_cells_y)),
+      diffOp_(pMesh, uMesh, vMesh, nu)
 {
     if (uMesh_.cells.empty() || vMesh_.cells.empty())
         throw std::runtime_error(
@@ -79,44 +45,36 @@ MomentumSolver::MomentumSolver(const GridData& pMesh,
 }
 
 // ---------------------------------------------------------------------------
-// applyBoundaryConditions — sets boundary nodes in u/v from pMesh.bound_* bocos
+// applyBoundaryConditions — normal velocity on the four sides and on solids
+//
+//   INLET         prescribed value
+//   OUTLET        zero gradient (copy of the neighbour). After the projection a
+//                 "projected" outlet is left alone: the pressure has already
+//                 corrected it so that the adjacent cell conserves mass.
+//   walls, symmetry   0 (no flow through)
+//
+// The tangential component is not stored on the sides; the stencils get it
+// from the ghosts in u_ghost_* and v_ghost_*.
 // ---------------------------------------------------------------------------
-void MomentumSolver::applyBoundaryConditions(Vector& u, Vector& v) const
+void MomentumSolver::applyBoundaryConditions(Vector& u, Vector& v, bool after_projection) const
 {
     const int N = pMesh_.N_cells_x;
     const int M = pMesh_.M_cells_y;
 
-    // -- U field boundary nodes (normal component at WEST/EAST faces) --
-    // u-nodes at k=1 (west) and k=N+1 (east) sit ON the wall.
-    // INLET  → prescribed normal velocity = face value
-    // WALL*  → no-slip, u = 0
-    // OUTLET → zero-gradient outflow: copy the last interior U value, so
-    //          fluid exits freely instead of being clamped to a wall (u=0).
-    // The tangential ghost (u above/below NORTH/SOUTH wall) lives in u_ghost_north_/south_
-    // and is used inside uRHS — NOT set here.
+    auto set = [&](const std::vector<BoundaryFace>& side, int face, double& node, double inner) {
+        if (side.empty()) { node = 0.0; return; }
+        const BoundaryFace& f = side[face];
+        if (f.type == INLET) node = f.value;
+        else if (f.type != OUTLET) node = 0.0;
+        else if (!(after_projection && f.projected)) node = inner;
+    };
     for (int j = 1; j <= M; ++j) {
-        const BCType wt = pMesh_.bound_west.empty() ? WALL_ADIABATIC
-                                                     : pMesh_.bound_west[j-1].type;
-        const BCType et = pMesh_.bound_east.empty() ? WALL_ADIABATIC
-                                                     : pMesh_.bound_east[j-1].type;
-        u[uIdx(1,   j)] = (wt == INLET)  ? pMesh_.bound_west[j-1].value
-                         : (wt == OUTLET) ? u[uIdx(2, j)]
-                         : 0.0;
-        u[uIdx(N+1, j)] = (et == INLET)  ? pMesh_.bound_east[j-1].value
-                         : (et == OUTLET) ? u[uIdx(N, j)]
-                         : 0.0;
+        set(pMesh_.bound_west, j - 1, u[uIdx(1,     j)], u[uIdx(2, j)]);
+        set(pMesh_.bound_east, j - 1, u[uIdx(N + 1, j)], u[uIdx(N, j)]);
     }
-
-    // -- V field boundary nodes (normal component at SOUTH/NORTH faces) --
-    // v-nodes at l=1 (south) and l=M+1 (north) sit ON the wall.
-    // Normal v must be 0 for any wall BC (no penetration).
-    // WALL_FIXED_VALUE on NORTH encodes the tangential u of the lid — that goes
-    // into u_ghost_north_ (set in the constructor), NOT into v here.
-    // The tangential ghost (v left/right of WEST/EAST wall) lives in v_ghost_west_/east_
-    // and is used inside vRHS — NOT set here.
     for (int i = 1; i <= N; ++i) {
-        v[vIdx(i, 1  )] = 0.0;   // south wall: no penetration
-        v[vIdx(i, M+1)] = 0.0;   // north wall: no penetration
+        set(pMesh_.bound_south, i - 1, v[vIdx(i, 1    )], v[vIdx(i, 2)]);
+        set(pMesh_.bound_north, i - 1, v[vIdx(i, M + 1)], v[vIdx(i, M)]);
     }
 
     // -- Immersed obstacle surface nodes (Square Cylinder scenario only) --
@@ -201,7 +159,7 @@ double MomentumSolver::uRHS(const Vector& u, const Vector& v,
         // Image/ghost-cell method: ghost = 2*u_wall - u_P, distance = 2*(y_P - wall)
         // Ensures (u_ghost + u_P)/2 = u_wall at the south face, and gives
         // d²u/dy² = (2*u_wall - 3*u_P + u_N)/dy²  (matches reference)
-        u_S  = 2.0 * u_ghost_south_ - u_P;
+        u_S  = u_ghost_south_[k].ghost(u_P);
         dy_s = 2.0 * (y_P - uMesh_.yvc[0]);
     }
 
@@ -217,7 +175,7 @@ double MomentumSolver::uRHS(const Vector& u, const Vector& v,
     } else {
         // Image/ghost-cell method: ghost = 2*u_wall - u_P, distance = 2*(wall - y_P)
         // For lid: u_wall = U_ref → ghost = 2*U_ref - u_P
-        u_N  = 2.0 * u_ghost_north_ - u_P;
+        u_N  = u_ghost_north_[k].ghost(u_P);
         dy_n = 2.0 * (uMesh_.yvc[M] - y_P);
     }
 
@@ -299,7 +257,7 @@ double MomentumSolver::vRHS(const Vector& u, const Vector& v,
         dx_w = 2.0 * (x_P - pMesh_.xvc[i - 1]);   // wall = west face of column i
     } else {
         // Image/ghost-cell method: ghost = 2*v_wall - v_P, distance = 2*(x_P - wall)
-        v_W  = 2.0 * v_ghost_west_ - v_P;
+        v_W  = v_ghost_west_[l].ghost(v_P);
         dx_w = 2.0 * (x_P - vMesh_.xvc[0]);
     }
 
@@ -314,7 +272,7 @@ double MomentumSolver::vRHS(const Vector& u, const Vector& v,
         dx_e = 2.0 * (pMesh_.xvc[i] - x_P);       // wall = east face of column i
     } else {
         // Image/ghost-cell method: ghost = 2*v_wall - v_P, distance = 2*(wall - x_P)
-        v_E  = 2.0 * v_ghost_east_ - v_P;
+        v_E  = v_ghost_east_[l].ghost(v_P);
         dx_e = 2.0 * (vMesh_.xvc[N] - x_P);
     }
 

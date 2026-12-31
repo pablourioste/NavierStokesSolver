@@ -145,30 +145,29 @@ $$
 > wall condition; this was one of the early bugs, see
 > [../reference/development_log.md](../reference/development_log.md).
 
-The wall value $\phi_{wall}$ is chosen once per case, in the
-`MomentumSolver` constructor, by
-[`ghostValue`](../../src/MomentumSolver.cpp#L35):
+The condition is chosen node by node in the `MomentumSolver` constructor by
+[`wall_ghosts`](../../src/mesh/WallGhost.hpp), so it can change along a side:
 
-| Type of the side | $\phi_{wall}$ (tangential) |
+| Type of the face | Ghost of the tangential velocity |
 |---|---|
-| `WALL_FIXED_VALUE` | `VALUE` (e.g. $U_{lid} = 1$) |
-| `WALL`, `INLET`, `INLET_PARABOLIC`, `OUTLET`, anything else | $0$ |
+| `WALL_FIXED_VALUE` | $2\,\phi_{wall} - \phi_P$ with $\phi_{wall}$ = `VALUE` (e.g. $U_{lid} = 1$) |
+| `WALL` | $-\phi_P$ |
+| `INLET` | $2\,\phi_{wall} - \phi_P$ with the tangential inlet velocity, 0 by default |
+| `SYMMETRY`, `OUTLET` | $\phi_P$: zero normal gradient |
 
-| Ghost | Built from | Used in |
-|---|---|---|
-| $u$ above NORTH / below SOUTH | `bound_north[0]`, `bound_south[0]` | `uRHS` ([MomentumSolver.cpp:200-222](../../src/MomentumSolver.cpp#L200-L222)), `DiffusionOperator::diffuseU` |
-| $v$ left of WEST / right of EAST | `bound_west[0]`, `bound_east[0]` | `vRHS` ([MomentumSolver.cpp:300-319](../../src/MomentumSolver.cpp#L300-L319)), `DiffusionOperator::diffuseV` |
+A tangential node lies between two faces. A wall or inlet face wins over a free
+one, and two different fixed values are averaged by face width.
 
 Consequences worth knowing:
 
-- The tangential wall value is **uniform along each side** (taken from the
-  first face of the list): a side cannot be part moving, part fixed.
-- At an `INLET` the tangential velocity is $v = 0$ — correct for a uniform or
-  parabolic inflow, which has no cross-stream component.
-- At an `OUTLET` the tangential velocity is also imposed as $v = 0$ (a
-  Dirichlet condition), not as a zero-gradient condition. This is a modelling
-  choice of the present code; the cylinder outlet is placed 37 $D$ downstream
-  so that the wake reaches it nearly parallel.
+- After the projection, an outlet face is corrected with the pressure, with
+  $p = 0$ at the ghost node beyond it, like any interior face. The outlet cells
+  are therefore divergence-free too.
+- The original driver `mesh_gen` still imposes $v = 0$ at the outlet and copies
+  the normal velocity after the projection. `nssolve` reproduces that, and the
+  original node positions ([mesh.md](mesh.md)), with `"original_scheme": true`
+  in `run.json`. The regression tests use it. The cylinder outlet is far enough
+  downstream (37 $D$) for the results not to depend on this choice.
 
 ---
 
@@ -302,11 +301,11 @@ sketch of the domain.
 
 ## 10. Limitations (what is not implemented)
 
+These apply to `ns` cases; the original driver `mesh_gen` keeps its own input
+limits (openings on west and east only, one obstacle, no slip sides).
+
 | Limitation | Effect | Where to change it |
 |---|---|---|
-| `SYMMETRY` (slip wall) is parsed but `ghostValue` falls through to 0 and the normal velocity is set to 0 → it behaves exactly as a **no-slip wall** | blocks the unconfined cylinder benchmark (Sohankar et al. 1998), which needs slip side walls | `MomentumSolver::ghostValue`, `applyBoundaryConditions` |
-| `INLET`/`OUTLET` only act on WEST/EAST; $v$ on SOUTH/NORTH is always 0 | no vertical inflow/outflow | `applyBoundaryConditions` |
-| Tangential velocity ghost and temperature condition are uniform per side (first face) | no partially moving walls or partially heated walls | `MomentumSolver` constructor, `EnergySolver::extractWallT` |
-| Outlet pressure is always 0 (`VALUE` ignored) and the outlet tangential velocity is $v = 0$ | fine for a far outlet; a convective outlet is not available | `LaplaceOperator`, `ghostValue` |
+| Outlet pressure is always 0 | a convective outlet is not available | `LaplaceOperator` |
+| Heat is not solved inside solids | surfaces are isothermal or adiabatic | `EnergySolver` |
 | Only one rectangular obstacle, aligned with the mesh | no multiple bodies or curved shapes | `mark_solid_block` |
-| No energy equation with an obstacle or open boundaries | DHC only | `EnergySolver` |

@@ -219,4 +219,24 @@ void PressurePoissonSystem::projectVelocity(const std::vector<double>& P_sol,
     for (int l = 2; l <= M; ++l)
         for (int i = 1; i <= N; ++i)
             v_next[ vIdx(i, l) ] -= (dt / rho) * grad_v[ vIdx(i, l) ];
+
+    // ---- Outlets: p = 0 on the ghost node beyond the face ----
+    // Same distance as in LaplaceOperator, so the adjacent cell ends up
+    // divergence-free like every other one.
+    auto open = [](const std::vector<BoundaryFace>& side, int k) {
+        return !side.empty() && side[k].type == OUTLET && side[k].projected;
+    };
+    const double c = dt / rho;
+    for (int j = 1; j <= M; ++j) {
+        if (open(pMesh_.bound_east, j - 1))
+            u_next[uIdx(N + 1, j)] += c * P_sol[pIdx(N, j)] / (pMesh_.x[N + 1] - pMesh_.x[N]);
+        if (open(pMesh_.bound_west, j - 1))
+            u_next[uIdx(1, j)] -= c * P_sol[pIdx(1, j)] / (pMesh_.x[1] - pMesh_.x[0]);
+    }
+    for (int i = 1; i <= N; ++i) {
+        if (open(pMesh_.bound_north, i - 1))
+            v_next[vIdx(i, M + 1)] += c * P_sol[pIdx(i, M)] / (pMesh_.y[M + 1] - pMesh_.y[M]);
+        if (open(pMesh_.bound_south, i - 1))
+            v_next[vIdx(i, 1)] -= c * P_sol[pIdx(i, 1)] / (pMesh_.y[1] - pMesh_.y[0]);
+    }
 }

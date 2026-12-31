@@ -35,7 +35,7 @@ Side side_of(GridData& g, const std::string& s) {
     throw std::runtime_error("mesh.json: unknown side " + s);
 }
 
-void apply_patch(GridData& g, const json& p) {
+void apply_patch(GridData& g, const json& p, bool original_scheme) {
     const std::string type = p.at("type");
     const Side side = side_of(g, p.at("side"));
     const int first = p.at("first"), last = p.at("last");
@@ -45,34 +45,35 @@ void apply_patch(GridData& g, const json& p) {
     const double normal = side.vertical ? vx : vy, tangential = side.vertical ? vy : vx;
     const double lo = p.at("lo"), hi = p.at("hi");
 
+    const std::vector<double>& at = side.vertical ? g.yvc : g.xvc;
     for (int k = first; k < last; ++k) {
         BoundaryFace& f = (*side.velocity)[k];
+        BoundaryFace& t = (*side.thermal)[k];
         f.boco = p.at("name");
         if (type == "wall") {
             f.type  = tangential != 0.0 ? WALL_FIXED_VALUE : WALL_ADIABATIC;
             f.value = tangential;
-        } else if (type == "inlet" || type == "outlet") {
-            if (!side.vertical)
-                throw std::runtime_error("inlets and outlets on the south or north side are not supported yet");
-            f.type = type == "inlet" ? INLET : OUTLET;
-            f.value = type == "outlet" ? 0.0
-                    : p.at("profile") == "parabolic"
-                        ? 4.0 * normal * (f.y - lo) * (hi - f.y) / ((hi - lo) * (hi - lo))
-                        : normal;
+        } else if (type == "inlet") {
+            const double s = 0.5 * (at[k] + at[k + 1]);
+            const double shape = p.at("profile") == "parabolic"
+                ? 4.0 * (s - lo) * (hi - s) / ((hi - lo) * (hi - lo)) : 1.0;
+            f.type = t.type = INLET;
+            f.value = normal * shape;
+            f.tangential = tangential * shape;
+        } else if (type == "outlet") {
+            f.type = OUTLET;
+            f.projected = f.free_tangential = !original_scheme;
+        } else if (type == "symmetry") {
+            f.type = SYMMETRY;
+            f.free_tangential = true;
         } else {
-            throw std::runtime_error("boundary type '" + type + "' is not supported yet");
+            throw std::runtime_error("mesh.json: unknown boundary type " + type);
         }
-        BoundaryFace& t = (*side.thermal)[k];
         if (!p.at("temperature").is_null()) {
-            t.type  = WALL_ISOTHERMAL;
+            if (type == "wall") t.type = WALL_ISOTHERMAL;
             t.value = p.at("temperature");
         }
     }
-    // MomentumSolver reads the wall speed of a side from its first face, which
-    // a solid may cover. Moving walls are uniform along a side (checked by ns).
-    if (type == "wall" && tangential != 0.0)
-        for (BoundaryFace& f : *side.velocity)
-            if (f.boco.empty()) { f.type = WALL_FIXED_VALUE; f.value = tangential; }
 }
 
 } // namespace
@@ -85,7 +86,12 @@ CaseSetup load_case(const std::string& run_dir) {
     c.nu = run.at("nu");            c.rho = run.at("density");
     c.U = run.at("velocity");       c.L = run.at("length");
     c.energy = run.at("energy");
-    if (c.energy) { c.Ra = run.at("Ra"); c.Pr = run.at("Pr"); }
+    if (c.energy) {
+        c.alpha = run.at("alpha");
+        c.buoyancy = run.at("buoyancy");
+        c.T_initial = run.at("initial_temperature");
+        c.T_reference = run.at("reference_temperature");
+    }
     c.dt = run.at("dt");            c.max_steps = run.at("max_steps");
     c.steady_tol = run.at("steady_tol");
     c.pressure_solver = run.at("pressure_solver");
@@ -107,13 +113,22 @@ CaseSetup load_case(const std::string& run_dir) {
     c.pMesh = MeshConfig::grid_from_faces(x, y, c.depth);
     c.uMesh = builder.generate_u_mesh(c.pMesh);
     c.vMesh = builder.generate_v_mesh(c.pMesh);
+    // Velocities live on the faces of the pressure cells. The original meshes
+    // place them at the centre of their own cell, which is off by a quarter of
+    // a cell at the walls and slightly off wherever the cell size changes.
+    if (!run.at("original_scheme").get<bool>()) {
+        const int n = c.uMesh.N_cells_x;
+        for (std::size_t k = 0; k < c.uMesh.cells.size(); ++k) c.uMesh.cells[k].x = x[k % n];
+        for (std::size_t k = 0; k < c.vMesh.cells.size(); ++k)
+            c.vMesh.cells[k].y = y[k / c.vMesh.N_cells_x];
+    }
     GridData& g = c.pMesh;
     for (auto* side : { &g.bound_west, &g.bound_east, &g.bound_south, &g.bound_north })
         for (BoundaryFace& f : *side) f.type = WALL_ADIABATIC;
     g.bound_west_T = g.bound_west;   g.bound_east_T = g.bound_east;
     g.bound_south_T = g.bound_south; g.bound_north_T = g.bound_north;
     for (const json& p : mesh.at("patches")) {
-        apply_patch(g, p);
+        apply_patch(g, p, run.at("original_scheme"));
         c.has_outlet = c.has_outlet || p.at("type") == "outlet";
         c.patches.push_back({ p.at("name"), p.at("side"), p.at("first"), p.at("last") });
     }
@@ -122,7 +137,12 @@ CaseSetup load_case(const std::string& run_dir) {
     builder.build_connectivity(c.uMesh);
     builder.build_connectivity(c.vMesh);
 
-    for (const json& s : mesh.at("solids")) c.solids.push_back(s.at("name"));
+    g.solid_temperature.push_back(std::nan(""));   // index 0 is the fluid
+    for (const json& s : mesh.at("solids")) {
+        c.solids.push_back(s.at("name"));
+        const json& T = s.at("temperature");
+        g.solid_temperature.push_back(T.is_null() ? std::nan("") : T.get<double>());
+    }
     std::size_t k = 0;
     for (const json& pair : mesh.at("cell_solid_rle")) {
         const int id = pair.at(0);

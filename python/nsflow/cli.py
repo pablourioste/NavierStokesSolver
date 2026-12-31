@@ -45,7 +45,8 @@ def cmd_check(a):
     c = load_case(a.case)
     p = c.physics
     print(f"{c.name}: valid. Domain {c.size[0]:g} x {c.size[1]:g}, {len(c.solids)} solid(s), "
-          f"{len(c.boundaries)} boundaries, " + (f"Ra = {p.Ra:g}" if p.energy else f"Re = {p.Re:g}"))
+          f"{len(c.boundaries)} boundaries, " +
+          ", ".join(f"{k} = {v:g}" for k, v in (("Re", p.Re), ("Ra", p.Ra)) if v))
 
 
 def load(a):

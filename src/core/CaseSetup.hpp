@@ -9,7 +9,10 @@ struct CaseSetup {
     double nu = 1.0, rho = 1.0;
     double U = 1.0, L = 1.0;          // reference velocity and length
     bool   energy = false;
-    double alpha = 1.0, Ra = 0.0, Pr = 0.71;
+    double alpha = 1.0;               // thermal diffusivity
+    double buoyancy = 0.0;            // vertical acceleration per unit temperature
+    double T_initial = 0.5;
+    double T_reference = 0.0;         // no buoyancy at this temperature
     double dt = 0.0;
     long   max_steps = 0;
     double steady_tol = 0.0;

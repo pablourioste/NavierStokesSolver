@@ -37,20 +37,22 @@ def layer_scales(case) -> tuple[float, float]:
     domain grow theirs over the width of the domain.
     """
     p = case.physics
-    if p.energy:
-        d = p.length * min(1.0, p.Ra ** -0.25)
-        return d, d
+    # The thermal layer is the thinner one when Pr > 1.
+    thermal = max(p.Pr, 1.0) ** -0.5 if p.energy else 1.0
+    buoyant = p.length * min(1.0, p.Ra ** -0.25) if p.Ra else math.inf
+    if p.Re is None:
+        return buoyant, buoyant
     width = max(p.length, min(case.size))
-    return (p.length / math.sqrt(max(p.Re, 1.0)),
-            min(width, math.sqrt(p.nu * width / p.velocity)))
+    return (min(buoyant, thermal * p.length / math.sqrt(max(p.Re, 1.0))),
+            min(buoyant, thermal * min(width, math.sqrt(p.nu * width / p.velocity))))
 
 
 def velocity_scale(case) -> float:
     """Expected peak speed: buoyant scale, or inflow squeezed by the solids."""
     p = case.physics
     wall = max((max(map(abs, b.velocity)) for b in case.boundaries), default=0.0)
-    if p.energy:
-        return max(wall, 0.25 * math.sqrt(p.Ra * p.Pr / 0.71))
+    if p.Ra:
+        wall = max(wall, 0.25 * math.sqrt(p.Ra * p.Pr / 0.71) * p.alpha / p.length)
     flow = 0.0
     for o in geometry.openings(case):
         b = case.boundaries[o.boundary]
@@ -59,14 +61,20 @@ def velocity_scale(case) -> float:
             mean = abs(b.velocity[n]) * (2.0 / 3.0 if b.profile == "parabolic" else 1.0)
             flow += mean * (o.hi - o.lo)
     if flow == 0.0:
-        return max(wall, p.velocity)
+        return max(wall, p.velocity) if p.Re else wall
     x, y = geometry.lines(case, 0), geometry.lines(case, 1)
     m = geometry.mask(case, x, y) == 0
     dx = [b - a for a, b in zip(x, x[1:])]
     dy = [b - a for a, b in zip(y, y[1:])]
-    horizontal = any(b.type == "inlet" and b.side in ("west", "east") for b in case.boundaries)
-    open_width = (dy @ m) if horizontal else (m @ dx)
-    return max(wall, p.velocity, 1.5 * flow / float(min(open_width)))
+    # Narrowest section across every direction the flow takes, and the outlets.
+    ends = [b.side for b in case.boundaries if b.type in ("inlet", "outlet")]
+    widths = [sum(o.hi - o.lo for o in geometry.openings(case)
+                  if case.boundaries[o.boundary].type == "outlet")]
+    if any(s in ("west", "east") for s in ends):
+        widths += list(dy @ m)
+    if any(s in ("south", "north") for s in ends):
+        widths += list(m @ dx)
+    return max(wall, p.velocity if p.Re else 0.0, 1.5 * flow / float(min(w for w in widths if w > 0)))
 
 
 def targets(case) -> Targets:
@@ -98,7 +106,7 @@ def time_step(case, dx, dy, fluid) -> dict:
     p = case.physics
     hx, hy = np.meshgrid(dx, dy)
     hx, hy = hx[fluid], hy[fluid]
-    diff = max(p.nu, 1.0) if p.energy else p.nu
+    diff = max(p.nu, p.alpha) if p.energy else p.nu
     u = velocity_scale(case)
     limit_d = float((1.0 / (4.0 * diff * (hx ** -2 + hy ** -2))).min())
     limit_c = float((1.0 / (u * (1.0 / hx + 1.0 / hy))).min())

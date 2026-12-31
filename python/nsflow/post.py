@@ -26,13 +26,31 @@ def _csv(path):
     return {name: data[:, k] for k, name in enumerate(rows[0])}
 
 
-def _wall_speed(mesh, side):
-    """Tangential wall velocity of a side; None if it has an opening."""
-    here = [p for p in mesh["patches"] if p["side"] == side]
-    if any(p["type"] == "outlet" for p in here):
-        return None
-    t = 1 if side in ("west", "east") else 0
-    return next((p["velocity"][t] for p in here if p["type"] == "wall" and p["velocity"][t]), 0.0)
+def _side_speed(mesh, F, side):
+    """Tangential velocity at the grid nodes of a side.
+
+    Walls and inlets impose it; outlets and symmetry keep the value next to them.
+    """
+    vertical = side in ("west", "east")
+    f, t = (F.yf, 1) if vertical else (F.xf, 0)
+    inner = {"west": F.v[:, 0], "east": F.v[:, -1], "south": F.u[0], "north": F.u[-1]}[side]
+    face = np.zeros(len(f) - 1)                 # faces covered by solids stay at 0
+    for p in mesh["patches"]:
+        if p["side"] != side:
+            continue
+        k = slice(p["first"], p["last"])
+        if p["type"] in ("outlet", "symmetry"):
+            face[k] = np.nan
+        elif p["profile"] == "parabolic":
+            s = 0.5 * (f[:-1] + f[1:])[k]
+            face[k] = p["velocity"][t] * 4 * (s - p["lo"]) * (p["hi"] - s) / (p["hi"] - p["lo"]) ** 2
+        else:
+            face[k] = p["velocity"][t]
+    a, b = np.append(face[:1], face), np.append(face, face[-1:])
+    a, b = np.where(np.isnan(a), b, a), np.where(np.isnan(b), a, b)
+    node = 0.5 * (a + b)
+    node = np.where(np.isnan(node), inner, node)
+    return node[:, None] if vertical else node[None, :]
 
 
 def _field(name, label, F, values, mesh, out, cmap, symmetric=False, corners=False, psi=None):
@@ -91,9 +109,7 @@ def figures(results: Path) -> Path:
            "viridis", psi=psi)
     p = hide(F.p)
     _field("pressure", "$p$", F, p - np.nanmedian(p), mesh, out, nsplot.CMAP_DIVERGING, symmetric=True)
-    # An inlet with a profile has no single wall speed; zero is exact at its ends.
-    w = nsplot.vorticity(F, _wall_speed(mesh, "south") or 0.0, _wall_speed(mesh, "north") or 0.0,
-                         _wall_speed(mesh, "west"), _wall_speed(mesh, "east"))
+    w = nsplot.vorticity(F, *(_side_speed(mesh, F, s) for s in ("south", "north", "west", "east")))
     _field("vorticity", r"$\omega_z$", F, w, mesh, out, nsplot.CMAP_DIVERGING, symmetric=True, corners=True)
     if F.T is not None:
         _field("temperature", r"$\theta$", F, hide(F.T), mesh, out, nsplot.CMAP_THERMAL, psi=psi)

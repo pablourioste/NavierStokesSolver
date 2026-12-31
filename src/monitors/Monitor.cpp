@@ -1,6 +1,7 @@
 #include "monitors/Monitor.hpp"
 #include "nlohmann/json.hpp"
 #include "postprocessing/ObstacleForces.hpp"
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -104,7 +105,7 @@ private:
     const CaseSetup& c_;
 };
 
-// Average Nusselt number of every isothermal patch, positive when heat
+// Average Nusselt number of every isothermal wall and solid, positive when heat
 // enters the fluid, plus the mid-plane velocities of the usual benchmark.
 class Nusselt : public Monitor {
 public:
@@ -115,12 +116,14 @@ public:
         const GridData& g = c_.pMesh;
         const int N = g.N_cells_x, M = g.M_cells_y;
         json out;
+        // A solid can cut a wall into several stretches: average them all.
+        std::map<std::string, std::pair<double, double>> walls;
         for (const auto& p : c_.patches) {
             const bool west = p.side == "west", east = p.side == "east", south = p.side == "south";
             const auto& T = west ? g.bound_west_T : east ? g.bound_east_T
                           : south ? g.bound_south_T : g.bound_north_T;
             if (T[p.first].type != WALL_ISOTHERMAL) continue;
-            double flux = 0.0, length = 0.0;
+            auto& [flux, length] = walls[p.name];
             for (int k = p.first; k < p.last; ++k) {
                 const int cell = west ? k * N : east ? k * N + N - 1 : south ? k : (M - 1) * N + k;
                 const double dist = west ? g.cells[cell].x - g.xvc[0] : east ? g.xvc[N] - g.cells[cell].x
@@ -129,14 +132,39 @@ public:
                 flux += (T[k].value - s.T[cell]) / dist * ds;
                 length += ds;
             }
-            out["Nu_" + p.name] = flux / length * c_.L;
         }
+        for (const auto& [name, sum] : walls) out["Nu_" + name] = sum.first / sum.second * c_.L;
+        for (int id = 1; id <= (int)c_.solids.size(); ++id)
+            if (!std::isnan(g.solid_temperature[id]))
+                out["Nu_solid_" + c_.solids[id - 1]] = solid(s, id);
         const MidPlanes m(c_, s);
         out["u_max"] = max_abs(m.u);
         out["v_max"] = max_abs(m.v);
         return out;
     }
 private:
+    // Average over the part of the surface in contact with fluid.
+    double solid(const State& s, int id) const {
+        const GridData& g = c_.pMesh;
+        const int N = g.N_cells_x, M = g.M_cells_y;
+        double flux = 0.0, length = 0.0;
+        for (int k = 0; k < g.num_active_nodes; ++k) {
+            if (g.cells[k].is_solid) continue;
+            const int i = g.id_to_i[k], j = g.id_to_j[k];
+            auto face = [&](bool inside, int n, double dist, double ds) {
+                if (!inside || g.cells[n].solid_id != id) return;
+                flux += (g.solid_temperature[id] - s.T[k]) / dist * ds;
+                length += ds;
+            };
+            const double dx = g.xvc[i] - g.xvc[i - 1], dy = g.yvc[j] - g.yvc[j - 1];
+            face(i < N, k + 1, 0.5 * dx, dy);
+            face(i > 1, k - 1, 0.5 * dx, dy);
+            face(j < M, k + N, 0.5 * dy, dx);
+            face(j > 1, k - N, 0.5 * dy, dx);
+        }
+        return length > 0.0 ? flux / length * c_.L : 0.0;   // enclosed by other solids
+    }
+
     const CaseSetup& c_;
 };
 

@@ -115,7 +115,7 @@ experiments: Okajima (1982) $St = 0.14$–$0.144$ at $Re = 120$, Norberg
 | **Bug: a diverged run was reported as converged.** `std::max(du, NaN)` drops the NaN, so the steady-state test passed and NaN fields were written. Now the case stops with an error and writes nothing | fixed | [main.cpp](../../src/main.cpp) |
 | Velocity nodes strictly inside the solid are held at zero (they were never used, but polluted the exported fields) | done | [MomentumSolver.cpp](../../src/MomentumSolver.cpp) |
 | OpenMP-parallel pressure solver (Jacobi-PCG), ≈ 3× faster on 8 threads, identical results | done | [solver_sparse.cpp](../../src/solver/sparse/solver_sparse.cpp), `CMakeLists.txt` |
-| Real slip wall for Benchmark B: `SYMMETRY` is parsed but `ghostValue()` falls through to the no-slip default | **to do** | [MomentumSolver.cpp](../../src/MomentumSolver.cpp) |
+| Real slip wall for Benchmark B: `type = "symmetry"` in `case.toml` | done, in `ns` cases; benchmark B still to be run | [WallGhost.hpp](../../src/mesh/WallGhost.hpp) |
 
 The lid-driven cavity output is byte-identical before and after these
 changes, and `operator_verify` reproduces the same convergence data: they
