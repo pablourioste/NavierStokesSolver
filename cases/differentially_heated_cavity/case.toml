@@ -1,0 +1,44 @@
+# Differentially heated cavity, de Vahl Davis (1983). Ra-Pr scaling:
+# thermal diffusivity 1, viscosity Pr. Walls without temperature are adiabatic.
+[domain]
+size = [1.0, 1.0]
+
+[[boundary]]
+name = "hot"
+side = "west"
+type = "wall"
+temperature = 1.0
+
+[[boundary]]
+name = "cold"
+side = "east"
+type = "wall"
+temperature = 0.0
+
+[[boundary]]
+name = "top"
+side = "north"
+type = "wall"
+
+[[boundary]]
+name = "bottom"
+side = "south"
+type = "wall"
+
+[physics]
+equations = ["momentum", "energy"]
+Ra = 1e4
+Pr = 0.71
+length = 1.0
+
+[mesh]
+mode = "zones"
+x = { edges = [0.0, 1.0], cells = [120], beta = [0.8] }
+y = { edges = [0.0, 1.0], cells = [120], beta = [0.8] }
+
+[time]
+dt = "auto"
+max_steps = 200000
+
+[output]
+monitors = ["nusselt"]

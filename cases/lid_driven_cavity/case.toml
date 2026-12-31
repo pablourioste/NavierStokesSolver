@@ -1,0 +1,42 @@
+# Lid-driven cavity, Ghia, Ghia & Shin (1982).
+[domain]
+size = [1.0, 1.0]
+
+[[boundary]]
+name = "lid"
+side = "north"
+type = "wall"
+velocity = [1.0, 0.0]
+
+[[boundary]]
+name = "wall_south"
+side = "south"
+type = "wall"
+
+[[boundary]]
+name = "wall_west"
+side = "west"
+type = "wall"
+
+[[boundary]]
+name = "wall_east"
+side = "east"
+type = "wall"
+
+[physics]
+Re = 3200
+length = 1.0
+velocity = 1.0
+
+# Validated 120 x 120 grid. Set mode = "auto" to let the mesher choose.
+[mesh]
+mode = "zones"
+x = { edges = [0.0, 1.0], cells = [120], beta = [0.8] }
+y = { edges = [0.0, 1.0], cells = [120], beta = [0.8] }
+
+[time]
+dt = 1e-3
+max_steps = 200000
+
+[output]
+monitors = ["centerlines"]

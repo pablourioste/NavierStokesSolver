@@ -16,3 +16,6 @@ output/**/figures/
 
 # Console logs of tools/run_pending_cases.sh (each case also keeps data/run.log)
 output/logs/
+
+# Working folders of the ns command (mesh, settings and results per run)
+runs/

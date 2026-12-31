@@ -1,0 +1,44 @@
+# L-shaped lid-driven cavity: the unit square minus its lower-right corner.
+[domain]
+size = [1.0, 1.0]
+
+[[solid]]
+name = "corner"
+shape = "rect"
+min = [0.5, 0.0]
+max = [1.0, 0.5]
+
+[[boundary]]
+name = "lid"
+side = "north"
+type = "wall"
+velocity = [1.0, 0.0]
+
+[[boundary]]
+name = "wall_south"
+side = "south"
+type = "wall"
+
+[[boundary]]
+name = "wall_west"
+side = "west"
+type = "wall"
+
+[[boundary]]
+name = "wall_east"
+side = "east"
+type = "wall"
+
+[physics]
+Re = 400
+length = 1.0
+velocity = 1.0
+
+[mesh]
+mode = "auto"
+level = "medium"
+
+[time]
+dt = "auto"
+t_end = 60.0
+steady_tol = 1e-5

@@ -1,0 +1,45 @@
+# Backward-facing step: channel that doubles its height behind a solid block.
+[domain]
+size = [10.0, 1.0]
+
+[[solid]]
+name = "step"
+shape = "rect"
+min = [0.0, 0.0]
+max = [2.0, 0.5]
+
+[[boundary]]
+name = "inlet"
+side = "west"
+type = "inlet"
+velocity = [1.0, 0.0]          # peak value of the profile over the open part
+profile = "parabolic"
+
+[[boundary]]
+name = "outlet"
+side = "east"
+type = "outlet"
+
+[[boundary]]
+name = "wall_north"
+side = "north"
+type = "wall"
+
+[[boundary]]
+name = "wall_south"
+side = "south"
+type = "wall"
+
+[physics]
+Re = 100                       # based on the step height
+length = 0.5
+velocity = 1.0
+
+[mesh]
+mode = "auto"
+level = "medium"
+
+[time]
+dt = "auto"
+t_end = 60.0
+steady_tol = 1e-4
