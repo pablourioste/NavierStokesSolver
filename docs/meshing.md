@@ -211,3 +211,7 @@ $Re_H$ uses the mean inlet velocity and the channel height, so it is 4/3 of the
 ```bash
 .venv/bin/python -m pytest -q -n 6 tests
 ```
+
+The regression tests compare with fields of the original driver, within what rounding
+changes from one machine to another. `--exact` asks for 1e-10; it only makes sense with
+the compiler that made the baseline (g++ 13 on x86-64).
